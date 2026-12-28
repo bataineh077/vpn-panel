@@ -207,17 +207,25 @@ main() {
 				port_used t "$c" && die "WhatsApp port $c is already in use"
 			done
 		fi
-		if ! command -v docker >/dev/null; then
+		if [ ! -x /usr/bin/docker ]; then
 			say "Installing Docker for WhatsApp"
 			export DEBIAN_FRONTEND=noninteractive
 			apt-get -qq -o DPkg::Lock::Timeout=180 update
 			apt-get -qq -y -o DPkg::Lock::Timeout=180 install --no-install-recommends docker.io >/dev/null
+			# Debian packages the daemon and CLI separately on newer releases.
+			# Older Debian/Ubuntu docker.io packages already provide the CLI.
+			if [ ! -x /usr/bin/docker ]; then
+				say "Installing Docker command-line client"
+				apt-get -qq -y -o DPkg::Lock::Timeout=180 install --no-install-recommends docker-cli >/dev/null
+			fi
 		fi
+		[ -x /usr/bin/docker ] || die "Docker command-line client (/usr/bin/docker) is missing"
 		systemctl enable --now docker.service
-		if [ "$reuse" = yes ] && [ -f "$CONF/config.json" ] && docker image inspect facebook/whatsapp_proxy:latest >/dev/null 2>&1; then
+		/usr/bin/docker info >/dev/null || die "Docker daemon is not responding; check systemctl status docker.service"
+		if [ "$reuse" = yes ] && [ -f "$CONF/config.json" ] && /usr/bin/docker image inspect facebook/whatsapp_proxy:latest >/dev/null 2>&1; then
 			say 'Keeping installed WhatsApp proxy image'
 		else
-			docker pull facebook/whatsapp_proxy:latest
+			/usr/bin/docker pull facebook/whatsapp_proxy:latest
 		fi
 		args+=(--with-whatsapp)
 		[ -z "$wa_chat" ] || args+=(--whatsapp-chat-port "$wa_chat")
