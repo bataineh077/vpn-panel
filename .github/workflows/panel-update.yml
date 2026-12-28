@@ -1,0 +1,57 @@
+name: Build panel update
+on:
+  push:
+    tags: ['panel-update-*']
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Validate and test panel
+        run: |
+          shellcheck install.sh update.sh
+          go vet ./...
+          go test -race ./...
+      - name: Compile and package Linux panels
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          for arch in amd64 arm64; do
+            work=$(mktemp -d)
+            payload="$work/panel-update"
+            mkdir -p "$payload/vpn-panel/licenses"
+            CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build -trimpath -ldflags "-s -w -X main.version=$GITHUB_REF_NAME" -o "$payload/vpn-panel/vpn-panel" .
+            install -m 755 install.sh "$payload/install.sh"
+            install -m 644 deploy/*.service "$payload/vpn-panel/"
+            install -m 644 LICENSE "$payload/vpn-panel/licenses/vpn-panel.txt"
+            tar -C "$work" --owner=0 --group=0 -czf "dist/panel-update-linux-$arch.tar.gz" panel-update
+            rm -rf -- "$work"
+          done
+          (cd dist && sha256sum panel-update-linux-*.tar.gz > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: prebuilt-panel-update
+          path: dist/*
+          if-no-files-found: error
+  publish:
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: prebuilt-panel-update
+          path: dist
+      - name: Publish verified update assets
+        run: |
+          (cd dist && sha256sum -c SHA256SUMS)
+          gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --verify-tag --prerelease --latest=false --title "$GITHUB_REF_NAME" --notes 'Prebuilt VPN panel update for existing installations. Reuses installed AmneziaWG tools; no Go compiler required on the VPS.'
+        env:
+          GH_TOKEN: ${{ github.token }}

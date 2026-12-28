@@ -22,30 +22,32 @@ At the end you see the address of the panel, the user name and the password. The
 
 Then open **VPN users**, press **Connect** next to "My phone", and scan the QR code with the **AmneziaWG** app ([iPhone](https://apps.apple.com/app/amneziawg/id6478942365), [Android](https://play.google.com/store/apps/details?id=org.amnezia.awg)). The ordinary WireGuard app does not work.
 
-## Update an existing installation (mobile links and WhatsApp)
+## Update an existing installation (prebuilt panel)
 
-Run this one command on an existing VPN panel server:
+The branch updater uses a tested, prebuilt panel package from the dedicated
+`panel-update-20261228-1` GitHub prerelease. A repository maintainer must push
+that tag and wait for the **Build panel update** workflow to succeed and publish
+its two archives and `SHA256SUMS`. This is an explicitly addressed prerelease,
+not a replacement for the upstream latest release.
+
+On an existing server, run:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/bataineh077/vpn-panel/refs/heads/feature/vpn-user-archive-adblock-fix/update.sh | sudo bash
 ```
 
-If already logged in as root, omit `sudo`. The updater automatically:
+If already logged in as root, omit `sudo`. The updater:
 
-- Saves a configuration backup in `/var/backups`.
-- Downloads this branch. If the archive endpoint fails, tries the direct archive endpoint and then a shallow Git clone. Download stages are printed so HTTP errors can be diagnosed.
-- Uses an installed compatible Go compiler if available; otherwise selects a stable Go release matching the source module requirement using official release metadata, verifies its SHA-256 checksum, and tries other compatible releases if its archive is unavailable.
-- Tests and builds the updated panel, reusing the installed AmneziaWG tools.
-- Updates the existing installation, retaining users, keys, Telegram secret and settings.
-- Installs and enables the official WhatsApp proxy container.
-- Prints the new connection details and removes temporary build files.
+- Downloads the prebuilt Linux package for the server architecture and verifies its SHA-256 checksum before installation or backup.
+- Reuses the installed AmneziaWG tools and, when present, existing Telegram/AdGuard binaries and the WhatsApp container image. This panel update does not upgrade those separate components.
+- Saves the configuration backup in `/var/backups` and retains existing users, keys, Telegram secret and settings.
+- Installs or enables WhatsApp support, downloading the official container if needed, then restarts the affected services and checks their status.
+- Removes temporary files. No Go compiler, source compilation or Go module downloads are needed on the VPS.
 
-The update restarts services briefly. It requires outbound internet access, sufficient
-free disk space and RAM for compilation and Docker, and a server that supports Docker.
-On a small VPS, check storage before updating. If custom WhatsApp ports are needed,
-append installer options after `sudo bash -s --`, as documented below.
-Do not use the original main-branch install command to update this customized version:
-it downloads the upstream release instead.
+The server still needs outbound network access and free disk space; Docker is
+required if enabling WhatsApp. If the release is unavailable, wait for the
+workflow to complete before retrying. If custom WhatsApp ports are needed,
+append installer options after `sudo bash -s --` as documented below.
 
 ## What the panel does
 

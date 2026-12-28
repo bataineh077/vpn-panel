@@ -49,6 +49,7 @@ Options (add them after "bash -s --"):
   --import-client-name NAME
   --version TAG            install this release instead of the newest
   --package FILE           use a package built with build.sh
+  --reuse-installed        keep existing proxy/DNS binaries and WhatsApp image on a panel update
   --uninstall              remove everything, but keep settings and keys
   --purge                  with --uninstall: delete settings and keys too
 USAGE
@@ -121,6 +122,7 @@ uninstall() {
 main() {
 	local args=() version='' package='' proxy=yes adguard=yes remove=no purge=no import_client='' import_name=''
 	local vpn_port='' proxy_port='' panel_port=''
+	local reuse=no mtg_reused=no agh_reused=no
 	local whatsapp=no wa_chat='' wa_media='' wa_metrics=''
 	[ ! -f /etc/systemd/system/vpn-panel-whatsapp.service ] || whatsapp=yes
 	while [ $# -gt 0 ]; do
@@ -133,6 +135,7 @@ main() {
 		--import-client-name) import_name=${2:?}; shift ;;
 		--version) version=${2:?}; shift ;;
 		--package) package=${2:?}; shift ;;
+		--reuse-installed) reuse=yes ;;
 		--no-proxy) proxy=no ;;
 		--no-adguard) adguard=no ;;
 		--with-whatsapp) whatsapp=yes ;;
@@ -211,7 +214,11 @@ main() {
 			apt-get -qq -y -o DPkg::Lock::Timeout=180 install --no-install-recommends docker.io >/dev/null
 		fi
 		systemctl enable --now docker.service
-		docker pull facebook/whatsapp_proxy:latest
+		if [ "$reuse" = yes ] && [ -f "$CONF/config.json" ] && docker image inspect facebook/whatsapp_proxy:latest >/dev/null 2>&1; then
+			say 'Keeping installed WhatsApp proxy image'
+		else
+			docker pull facebook/whatsapp_proxy:latest
+		fi
 		args+=(--with-whatsapp)
 		[ -z "$wa_chat" ] || args+=(--whatsapp-chat-port "$wa_chat")
 		[ -z "$wa_media" ] || args+=(--whatsapp-media-port "$wa_media")
@@ -219,7 +226,10 @@ main() {
 	else
 		[ ! -f "$src/vpn-panel-whatsapp.service" ] || args+=(--no-whatsapp)
 	fi
-	if [ "$proxy" = yes ]; then
+	if [ "$proxy" = yes ] && [ "$reuse" = yes ] && [ -f "$CONF/config.json" ] && [ -x /usr/local/bin/mtg ]; then
+		mtg_reused=yes
+		say 'Keeping installed Telegram proxy binary'
+	elif [ "$proxy" = yes ]; then
 		fetch "https://github.com/9seconds/mtg/releases/download/v$MTG_VERSION/mtg-$MTG_VERSION-linux-$arch.tar.gz" "$WORK/mtg.tgz"
 		sum=MTG_SHA_$arch
 		check_sha "$WORK/mtg.tgz" "${!sum}"
@@ -230,7 +240,10 @@ main() {
 		warn "another DNS server already uses port 53 on this machine, so AdGuard Home is left out"
 		adguard=no
 	fi
-	if [ "$adguard" = yes ]; then
+	if [ "$adguard" = yes ] && [ "$reuse" = yes ] && [ -f "$CONF/config.json" ] && [ -x /opt/vpn-panel/AdGuardHome ]; then
+		agh_reused=yes
+		say 'Keeping installed AdGuard Home binary'
+	elif [ "$adguard" = yes ]; then
 		fetch "https://github.com/AdguardTeam/AdGuardHome/releases/download/v$AGH_VERSION/AdGuardHome_linux_$arch.tar.gz" "$WORK/agh.tgz"
 		sum=AGH_SHA_$arch
 		check_sha "$WORK/agh.tgz" "${!sum}"
@@ -288,12 +301,14 @@ main() {
 		system_user vpn-panel-proxy
 		# New files in this folder belong to the proxy's group, so it can read them.
 		install -d -m 2750 -o root -g vpn-panel-proxy "$MTG_DIR"
-		if put "$WORK/mtg/mtg" /usr/local/bin/mtg 755; then proxy_new=yes; fi
+		if [ "$mtg_reused" = no ] && put "$WORK/mtg/mtg" /usr/local/bin/mtg 755; then proxy_new=yes; fi
 		if put "$src/mtg.service" /etc/systemd/system/mtg.service 644; then proxy_new=yes; fi
 	fi
 	if [ "$adguard" = yes ]; then
 		system_user vpn-panel-dns
-		put "$WORK/AdGuardHome/AdGuardHome" /opt/vpn-panel/AdGuardHome 755 || true
+		if [ "$agh_reused" = no ]; then
+			put "$WORK/AdGuardHome/AdGuardHome" /opt/vpn-panel/AdGuardHome 755 || true
+		fi
 		put "$src/vpn-panel-adguard.service" /etc/systemd/system/vpn-panel-adguard.service 644 || true
 	fi
 	echo 'net.ipv4.ip_forward = 1' >/etc/sysctl.d/99-vpn-panel.conf
