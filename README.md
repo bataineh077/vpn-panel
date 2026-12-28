@@ -25,7 +25,7 @@ Then open **VPN users**, press **Connect** next to "My phone", and scan the QR c
 ## Update an existing installation (prebuilt panel)
 
 The branch updater uses a tested, prebuilt panel package from the dedicated
-`panel-update-20261228-1` GitHub prerelease. A repository maintainer must push
+`panel-update-20261228-2` GitHub prerelease. A repository maintainer must push
 that tag and wait for the **Build panel update** workflow to succeed and publish
 its two archives and `SHA256SUMS`. This is an explicitly addressed prerelease,
 not a replacement for the upstream latest release.

@@ -6,12 +6,12 @@ WORK=
 BACKUP=
 
 main() {
-	local repo=bataineh077/vpn-panel release=panel-update-20261228-1
+	local repo=bataineh077/vpn-panel release=panel-update-20261228-2
 	local arch tool
 	[ "$(id -u)" = 0 ] || { echo 'Run this updater as root (sudo bash).' >&2; exit 1; }
-	[ -f /etc/vpn-panel/config.json ] && [ -x /usr/local/bin/vpn-panel ] || {
-		echo 'This updater requires an existing VPN panel installation.' >&2; exit 1;
-	}
+	if [ ! -f /etc/vpn-panel/config.json ] || [ ! -x /usr/local/bin/vpn-panel ]; then
+		echo 'This updater requires an existing VPN panel installation.' >&2; exit 1
+	fi
 	case "$(uname -m)" in
 		x86_64) arch=amd64 ;;
 		aarch64) arch=arm64 ;;
@@ -44,9 +44,9 @@ main() {
 	mkdir "$work/payload"
 	tar --no-same-owner --no-same-permissions -xzf "$work/$asset" -C "$work/payload"
 	local payload="$work/payload/panel-update" out="$work/payload/panel-update/vpn-panel"
-	[ -f "$payload/install.sh" ] && [ -x "$out/vpn-panel" ] && [ -f "$out/vpn-panel-whatsapp.service" ] || {
-		echo 'Invalid prebuilt panel package.' >&2; return 1;
-	}
+	if [ ! -f "$payload/install.sh" ] || [ ! -x "$out/vpn-panel" ] || [ ! -f "$out/vpn-panel-whatsapp.service" ]; then
+		echo 'Invalid prebuilt panel package.' >&2; return 1
+	fi
 	for tool in awg awg-quick amneziawg-go; do
 		install -m 755 "/usr/local/bin/$tool" "$out/$tool"
 	done
