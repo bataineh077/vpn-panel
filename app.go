@@ -58,6 +58,7 @@ type App struct {
 	lastTick time.Time
 
 	applyMu sync.Mutex // one change to the running system at a time
+	saveMu  sync.Mutex // serialize periodic and on-demand usage saves
 	metrics *Metrics
 	agh     *adguard
 	auth    *auth
@@ -87,6 +88,8 @@ func newApp(c *Config) *App {
 }
 
 func (a *App) saveState() {
+	a.saveMu.Lock()
+	defer a.saveMu.Unlock()
 	a.mu.Lock()
 	b, err := json.Marshal(stateFile{a.usage, a.proxy, a.events})
 	a.mu.Unlock()
@@ -168,6 +171,8 @@ func usedBytes(u *User, g *Usage) uint64 {
 
 func userStatus(u *User, g *Usage, now time.Time) string {
 	switch {
+	case u.DeletedAt != 0:
+		return "deleted"
 	case !u.Enabled:
 		return "disabled"
 	case u.ExpiresAt > 0 && now.Unix() >= u.ExpiresAt:
@@ -292,6 +297,9 @@ func (a *App) tick(now time.Time) {
 	var vpnDown, vpnUp float64
 	for _, u := range a.cfg.Users {
 		g := a.usageOf(u.ID)
+		if u.DeletedAt != 0 {
+			continue // archived traffic history is frozen
+		}
 		before := userStatus(u, g, now)
 		g.downBps, g.upBps = 0, 0
 		if err == nil {

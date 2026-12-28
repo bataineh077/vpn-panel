@@ -49,6 +49,14 @@ func firewallRules(c *Config, dnsOK bool) []fwRule {
 	if c.VPN.Isolate {
 		add("filter", "VPNPANEL-FWD", "-i %s -o %s -j DROP", iface, iface)
 	}
+	if c.AdGuard.Installed && dnsOK && c.VPN.ForceDNS {
+		// Do not let standard DNS-over-TLS or DNS-over-QUIC bypass AdGuard.
+		// Automatic Private DNS can fall back to ordinary DNS; strict mode
+		// must be disabled on the device. HTTPS DNS cannot be identified here.
+		for _, proto := range []string{"tcp", "udp"} {
+			add("filter", "VPNPANEL-FWD", "-i %s -p %s --dport 853 -j REJECT", iface, proto)
+		}
+	}
 	add("filter", "VPNPANEL-FWD", "-i %s -s %s -j ACCEPT", iface, net)
 	add("filter", "VPNPANEL-FWD", "-o %s -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT", iface)
 

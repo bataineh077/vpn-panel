@@ -1,0 +1,17 @@
+[Unit]
+Description=WhatsApp chat and media proxy
+Requires=docker.service
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+EnvironmentFile=/etc/vpn-panel/whatsapp.env
+ExecStartPre=-/usr/bin/docker rm -f vpn-panel-whatsapp
+ExecStart=/usr/bin/docker run --rm --name vpn-panel-whatsapp --pull=never --log-opt max-size=5m --log-opt max-file=2 -p ${WA_CHAT}:443 -p ${WA_MEDIA}:587 -p 127.0.0.1:${WA_METRICS}:8199 facebook/whatsapp_proxy:latest
+ExecStop=/usr/bin/docker stop -t 10 vpn-panel-whatsapp
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=20
+
+[Install]
+WantedBy=multi-user.target

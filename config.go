@@ -57,6 +57,15 @@ type ProxyConfig struct {
 	Secret     string `json:"secret"`
 }
 
+type WhatsAppConfig struct {
+	Installed       bool `json:"installed"`
+	ChatPort        int  `json:"chat_port"`
+	MediaPort       int  `json:"media_port"`
+	PublicChatPort  int  `json:"public_chat_port"`
+	PublicMediaPort int  `json:"public_media_port"`
+	MetricsPort     int  `json:"metrics_port"`
+}
+
 type AdGuardConfig struct {
 	Installed bool   `json:"installed"`
 	Password  string `json:"password"` // random, only used by the panel itself
@@ -79,6 +88,7 @@ type User struct {
 	PresharedKey string `json:"preshared_key"`
 	Enabled      bool   `json:"enabled"`
 	CreatedAt    int64  `json:"created_at"`
+	DeletedAt    int64  `json:"deleted_at,omitempty"`
 	ExpiresAt    int64  `json:"expires_at"` // 0 = never
 	QuotaBytes   uint64 `json:"quota_bytes"`
 	QuotaPeriod  string `json:"quota_period"` // "month" or "total"
@@ -87,13 +97,14 @@ type User struct {
 }
 
 type Config struct {
-	Version    int           `json:"version"`
-	PublicHost string        `json:"public_host"`
-	VPN        VPNConfig     `json:"vpn"`
-	Proxy      ProxyConfig   `json:"proxy"`
-	AdGuard    AdGuardConfig `json:"adguard"`
-	Panel      PanelConfig   `json:"panel"`
-	Users      []*User       `json:"users"`
+	Version    int            `json:"version"`
+	PublicHost string         `json:"public_host"`
+	VPN        VPNConfig      `json:"vpn"`
+	Proxy      ProxyConfig    `json:"proxy"`
+	WhatsApp   WhatsAppConfig `json:"whatsapp"`
+	AdGuard    AdGuardConfig  `json:"adguard"`
+	Panel      PanelConfig    `json:"panel"`
+	Users      []*User        `json:"users"`
 }
 
 func configPath() string { return filepath.Join(confDir, "config.json") }
@@ -131,6 +142,9 @@ func (c *Config) validate() error {
 	if !validHost(c.PublicHost) {
 		return errors.New("public_host must be an IP address or host name")
 	}
+	if err := validateWhatsApp(c); err != nil {
+		return err
+	}
 	for _, kv := range c.VPN.Params {
 		if !isAWGParam(kv.K) || strings.ContainsAny(kv.V, "\r\n") {
 			return fmt.Errorf("unexpected VPN setting %q", kv.K)
@@ -139,10 +153,12 @@ func (c *Config) validate() error {
 	seen := map[string]bool{}
 	for _, u := range c.Users {
 		a, err := netip.ParseAddr(u.IP)
-		if err != nil || !p.Contains(a) || a == p.Addr() || seen[u.IP] {
+		if err != nil || !p.Contains(a) || a == p.Addr() || (u.DeletedAt == 0 && seen[u.IP]) {
 			return fmt.Errorf("user %q has a bad or duplicate address %q", u.Name, u.IP)
 		}
-		seen[u.IP] = true
+		if u.DeletedAt == 0 {
+			seen[u.IP] = true
+		}
 		if !validKey(u.PublicKey) || (u.PresharedKey != "" && !validKey(u.PresharedKey)) || (u.PrivateKey != "" && !validKey(u.PrivateKey)) {
 			return fmt.Errorf("user %q has an invalid key", u.Name)
 		}
@@ -197,7 +213,7 @@ func (c *Config) subnet() string {
 
 func (c *Config) user(id string) *User {
 	for _, u := range c.Users {
-		if u.ID == id {
+		if u.ID == id && u.DeletedAt == 0 {
 			return u
 		}
 	}
@@ -208,7 +224,9 @@ func (c *Config) nextIP() (string, error) {
 	p := netip.MustParsePrefix(c.VPN.Address).Masked()
 	used := map[string]bool{c.gateway(): true}
 	for _, u := range c.Users {
-		used[u.IP] = true
+		if u.DeletedAt == 0 {
+			used[u.IP] = true
+		}
 	}
 	for a := p.Addr().Next(); p.Contains(a); a = a.Next() {
 		last := !p.Contains(a.Next()) // broadcast address
@@ -233,7 +251,7 @@ func checkName(s string) error {
 
 func (c *Config) nameTaken(name, exceptID string) bool {
 	for _, u := range c.Users {
-		if u.ID != exceptID && strings.EqualFold(u.Name, name) {
+		if u.DeletedAt == 0 && u.ID != exceptID && strings.EqualFold(u.Name, name) {
 			return true
 		}
 	}

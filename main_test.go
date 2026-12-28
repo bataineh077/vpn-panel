@@ -3,6 +3,7 @@ package main
 import (
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"slices"
 	"strings"
 	"testing"
@@ -159,6 +160,67 @@ func TestFirewallRules(t *testing.T) {
 	}
 }
 
+func TestProxyLinks(t *testing.T) {
+	c := testConfig(t)
+	for _, tc := range []struct {
+		link, scheme, host, path string
+	}{
+		{proxyLink(c), "https", "t.me", "/proxy"},
+		{proxyAndroidLink(c), "tg", "proxy", ""},
+	} {
+		u, err := url.Parse(tc.link)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if u.Scheme != tc.scheme || u.Host != tc.host || u.Path != tc.path {
+			t.Fatalf("unexpected link: %s", tc.link)
+		}
+		q := u.Query()
+		if q.Get("server") != c.PublicHost || q.Get("port") != "20002" || q.Get("secret") != c.Proxy.Secret {
+			t.Fatalf("wrong proxy parameters: %s", tc.link)
+		}
+	}
+}
+
+func TestWhatsAppConfig(t *testing.T) {
+	c := testConfig(t)
+	c.WhatsApp = WhatsAppConfig{
+		Installed: true, ChatPort: 9444, MediaPort: 587, MetricsPort: 8199,
+		PublicChatPort: 30001, PublicMediaPort: 30002,
+	}
+	if err := c.validate(); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.ContainsFunc(serviceList(c), func(s Service) bool {
+		return s.ID == "whatsapp" && s.unit == "vpn-panel-whatsapp.service"
+	}) {
+		t.Fatal("WhatsApp service is missing")
+	}
+	c.WhatsApp.ChatPort = c.Proxy.Port
+	if err := c.validate(); err == nil {
+		t.Fatal("Telegram port collision accepted")
+	}
+	c.WhatsApp.ChatPort = 9444
+	c.WhatsApp.PublicMediaPort = c.Proxy.PublicPort
+	if err := c.validate(); err == nil {
+		t.Fatal("public port collision accepted")
+	}
+	c.WhatsApp.Installed = false
+	if err := c.validate(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestWhatsAppSessions(t *testing.T) {
+	p := whatsAppSessions(strings.NewReader("# HELP x\nhaproxy_frontend_current_sessions{proxy=\"chat\"} 3\nhaproxy_frontend_current_sessions{proxy=\"media\"} 2\n"))
+	if p == nil || *p != 5 {
+		t.Fatal("expected five sessions")
+	}
+	if p := whatsAppSessions(strings.NewReader("unavailable")); p != nil {
+		t.Fatal("missing metrics should be unavailable")
+	}
+}
+
 func TestProxySecretAndStats(t *testing.T) {
 	s := newProxySecret("www.example.com")
 	if d, err := secretDomain(s); err != nil || d != "www.example.com" || len(s) != 64 {
@@ -197,7 +259,7 @@ func TestAccess(t *testing.T) {
 	a := newApp(testConfig(t))
 	h := a.routes()
 	id := a.cfg.Users[0].ID
-	for _, p := range []string{"/api/overview", "/api/users", "/api/users/" + id + "/config", "/api/users/" + id + "/qr", "/api/proxy", "/api/settings", "/api/backup", "/api/events", "/api/services/vpn/logs"} {
+	for _, p := range []string{"/api/overview", "/api/users", "/api/users/" + id + "/config", "/api/users/" + id + "/qr", "/api/proxy", "/api/whatsapp", "/api/settings", "/api/backup", "/api/events", "/api/services/vpn/logs"} {
 		if w := req(h, "GET", p, "", nil); w.Code != 401 {
 			t.Errorf("%s without login: %d", p, w.Code)
 		}

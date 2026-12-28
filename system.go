@@ -272,6 +272,9 @@ func serviceList(c *Config) []Service {
 	if c.Proxy.Installed {
 		l = append(l, Service{ID: "proxy", Name: "Telegram proxy", unit: "mtg.service"})
 	}
+	if c.WhatsApp.Installed {
+		l = append(l, Service{ID: "whatsapp", Name: "WhatsApp proxy", unit: "vpn-panel-whatsapp.service"})
+	}
 	if c.AdGuard.Installed {
 		l = append(l, Service{ID: "adguard", Name: "AdGuard Home", unit: "vpn-panel-adguard.service"})
 	}
@@ -310,7 +313,7 @@ func (m *Metrics) serviceStates(c *Config) []Service {
 			if usec, _ := strconv.ParseFloat(p["ActiveEnterTimestampMonotonic"], 64); usec > 0 && l[i].State == "active" {
 				l[i].Since = strconv.FormatInt(time.Now().Unix()-int64(up-usec/1e6), 10)
 			}
-			if v, err := strconv.ParseUint(p["MemoryCurrent"], 10, 64); err == nil && v < 1<<60 {
+			if v, err := strconv.ParseUint(p["MemoryCurrent"], 10, 64); l[i].ID != "whatsapp" && err == nil && v < 1<<60 {
 				l[i].Memory = v
 			}
 		}

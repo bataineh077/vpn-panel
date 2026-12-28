@@ -59,6 +59,9 @@ func renderAWG(c *Config, active []*User, quick bool) string {
 		fmt.Fprintf(&b, "%s = %s\n", kv.K, kv.V)
 	}
 	for _, u := range active {
+		if u.DeletedAt != 0 {
+			continue
+		}
 		b.WriteString("\n")
 		if quick {
 			fmt.Fprintf(&b, "# %s\n", u.Name)
@@ -210,7 +213,7 @@ func attachClient(c *Config, text, name string) error {
 		return errors.New("no usable PrivateKey in the client configuration")
 	}
 	for _, u := range c.Users {
-		if u.PublicKey == pub {
+		if u.DeletedAt == 0 && u.PublicKey == pub {
 			u.PrivateKey = priv
 			if name != "" && checkName(name) == nil && !c.nameTaken(name, u.ID) {
 				u.Name = name
@@ -239,7 +242,8 @@ func run(name string, args ...string) (string, error) {
 	return string(out), nil
 }
 
-func ifaceUp() bool {
+// Tests override this probe to avoid touching a real VPN during updates.
+var ifaceUp = func() bool {
 	_, err := net.InterfaceByName(iface)
 	return err == nil
 }

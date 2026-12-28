@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"slices"
 	"net/http"
 	"net/http/httputil"
 	"net/url"
@@ -82,11 +83,99 @@ func (g *adguard) call(method, path string, in, out any) error {
 	if err != nil {
 		return err
 	}
-	if r.StatusCode != http.StatusOK {
+	if r.StatusCode < 200 || r.StatusCode >= 300 {
 		return fmt.Errorf("AdGuard Home said: %s", strings.TrimSpace(string(b[:min(len(b), 200)])))
 	}
 	if out != nil {
 		return json.Unmarshal(b, out)
+	}
+	return nil
+}
+
+// setBlockedService applies a permanent global service choice, verifies it,
+// and clears old DNS answers. AdGuard schedules specify UNBLOCKED periods.
+func (g *adguard) setBlockedService(id string, blocked bool, c *Config) error {
+	type serviceID struct {
+		ID string `json:"id"`
+	}
+	var all struct {
+		Services []serviceID `json:"blocked_services"`
+	}
+	if err := g.call("GET", "blocked_services/all", nil, &all); err != nil {
+		return err
+	}
+	if !slices.ContainsFunc(all.Services, func(s serviceID) bool { return s.ID == id }) {
+		return httpError{http.StatusBadRequest, "unknown app"}
+	}
+	var cur struct {
+		IDs      []string        `json:"ids"`
+		Schedule json.RawMessage `json:"schedule"`
+	}
+	if err := g.call("GET", "blocked_services/get", nil, &cur); err != nil {
+		return err
+	}
+	cur.IDs = slices.DeleteFunc(nonNil(cur.IDs), func(s string) bool { return s == id })
+	if blocked {
+		cur.IDs = append(cur.IDs, id)
+		// The panel's app buttons are always-on, not scheduled.
+		cur.Schedule = json.RawMessage(`{"time_zone":"UTC"}`)
+		if err := g.call("POST", "protection", map[string]any{"enabled": true}, nil); err != nil {
+			return err
+		}
+	}
+	if len(cur.Schedule) == 0 || string(cur.Schedule) == "null" {
+		cur.Schedule = json.RawMessage(`{"time_zone":"UTC"}`)
+	}
+	if err := g.call("PUT", "blocked_services/update", cur, nil); err != nil {
+		return err
+	}
+	if err := g.inheritBlockedServices(c); err != nil {
+		return fmt.Errorf("app list saved, but VPN client policy could not be applied: %w", err)
+	}
+	if err := g.call("POST", "cache_clear", nil, nil); err != nil {
+		return fmt.Errorf("app list saved, but DNS cache could not be cleared: %w", err)
+	}
+	var saved struct {
+		IDs []string `json:"ids"`
+	}
+	if err := g.call("GET", "blocked_services/get", nil, &saved); err != nil {
+		return err
+	}
+	if slices.Contains(saved.IDs, id) != blocked {
+		return fmt.Errorf("AdGuard Home did not save the app blocking change")
+	}
+	return nil
+}
+
+// Repair existing VPN clients that override global service blocking.
+// Preserve their other settings and leave unrelated clients alone.
+func (g *adguard) inheritBlockedServices(c *Config) error {
+	var have struct {
+		Clients []map[string]any `json:"clients"`
+	}
+	if err := g.call("GET", "clients", nil, &have); err != nil {
+		return err
+	}
+	want := map[string]string{}
+	for _, u := range c.Users {
+		if u.DeletedAt == 0 {
+			want[u.IP] = u.Name
+		}
+	}
+	for _, h := range have.Clients {
+		ids, _ := h["ids"].([]any)
+		name, _ := h["name"].(string)
+		if len(ids) != 1 || name == "" {
+			continue
+		}
+		ip, _ := ids[0].(string)
+		if _, isVPNUser := want[ip]; !isVPNUser || h["use_global_blocked_services"] == true {
+			continue
+		}
+		h["use_global_blocked_services"] = true
+		if err := g.call("POST", "clients/update", map[string]any{"name": name, "data": h}, nil); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -107,7 +196,9 @@ func (g *adguard) syncNames(c *Config) error {
 	}
 	want := map[string]string{}
 	for _, u := range c.Users {
-		want[u.IP] = u.Name
+		if u.DeletedAt == 0 {
+			want[u.IP] = u.Name
+		}
 	}
 	ours := func(ip string) bool { return c.inSubnet(ip) }
 	for _, h := range have.Clients {

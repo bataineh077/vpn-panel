@@ -166,9 +166,9 @@ function tableView(head, rows) {
 }
 
 // dayBars shows the last 30 days of traffic, one bar per day.
-function dayBars(days) {
+function dayBars(days, end = 0) {
   const box = h("div", { class: "chart" });
-  const day = (i) => new Date(Date.now() - (days.length - 1 - i) * 86400000).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+  const day = (i) => new Date((end ? end * 1000 : Date.now()) - (days.length - 1 - i) * 86400000).toLocaleDateString(undefined, { month: "short", day: "numeric" });
   const total = days.map((d) => d[0] + d[1]);
   if (!total.some(Boolean)) return h("div", { class: "empty" }, "No traffic in the last 30 days.");
   const H = 160, L = 64, T = 10, B = 22;
@@ -185,7 +185,7 @@ function dayBars(days) {
     };
     const svg = s("svg", { viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": "Traffic per day. The table below has the values." },
       [0, max / 2, max].map((v) => [s("line", { class: v ? "grid-line" : "axis-line", x1: L, x2: W, y1: y(v), y2: y(v) }), s("text", { x: L - 8, y: y(v) + 4, "text-anchor": "end" }, bytes(v))]),
-      s("text", { x: L, y: H - 4 }, day(0)), s("text", { x: W, y: H - 4, "text-anchor": "end" }, "Today"),
+      s("text", { x: L, y: H - 4 }, day(0)), s("text", { x: W, y: H - 4, "text-anchor": "end" }, end ? day(days.length - 1) : "Today"),
       total.map((v, i) => {
         const x0 = L + slot * i + (slot - w) / 2, y0 = y(v), b = H - B, r = Math.min(4, w / 2, b - y0);
         const bar = v > 0 && s("path", { class: "bar", d: `M${x0} ${b}V${y0 + r}Q${x0} ${y0} ${x0 + r} ${y0}H${x0 + w - r}Q${x0 + w} ${y0} ${x0 + w} ${y0 + r}V${b}Z` });
@@ -227,6 +227,7 @@ const pages = {
   overview: ["Overview", ["M4 13h6V4H4z", "M14 20h6v-9h-6z", "M4 20h6v-3H4z", "M14 7h6V4h-6z"], pageOverview],
   users: ["VPN users", ["M9 11a3.500 3.500 0 1 0 0-7 3.500 3.500 0 0 0 0 7z", "M3 20c0-3.300 2.700-5.500 6-5.500s6 2.200 6 5.500", "M16 4.500a3.500 3.500 0 0 1 0 6.200", "M18 15c1.900.8 3 2.600 3 5"], pageUsers],
   proxy: ["Telegram", ["M21 4 3 11l6 2.500L18 7l-6.500 7.500L18 20z"], pageProxy],
+  whatsapp: ["WhatsApp", ["M21 11.5a8.5 8.5 0 0 1-12.5 7.5L3 21l2-6.5A8.5 8.5 0 1 1 21 11.5z", "M9 8c.5 4 2.5 6 6 7"], pageWhatsApp],
   adblock: ["Ad block", ["M12 3l8 3v5.500c0 4.800-3.400 8.200-8 9.500-4.600-1.300-8-4.700-8-9.500V6z", "M9 9l6 6", "M15 9l-6 6"], pageAdblock],
   server: ["Server", ["M4 4h16v7H4z", "M4 13h16v7H4z", "M8 7.500h.01", "M8 16.500h.01"], pageServer],
   settings: ["Settings", ["M4 7h9", "M17 7h3", "M15 9.200a2.200 2.200 0 1 0 0-4.400 2.200 2.200 0 0 0 0 4.400z", "M4 17h3", "M11 17h9", "M9 19.200a2.200 2.200 0 1 0 0-4.400 2.200 2.200 0 0 0 0 4.400z"], pageSettings],
@@ -326,7 +327,7 @@ function serviceState(x) {
 }
 
 // ---- VPN users ----
-const statusText = { active: "", disabled: "Paused", expired: "Expired", over_limit: "Data limit reached" };
+const statusText = { active: "", disabled: "Paused", expired: "Expired", over_limit: "Data limit reached", deleted: "Deleted" };
 function userState(u) {
   if (u.status !== "active") return dot(u.status === "disabled" ? "" : "warn", statusText[u.status]);
   if (u.online) return dot("good", "Online");
@@ -338,33 +339,40 @@ function pageUsers(main) {
   const sort = h("select", { "aria-label": "Sort by", value: sortBy, onchange: () => { sortBy = sort.value; draw(); } }, h("option", { value: "name" }, "Sort by name"), h("option", { value: "used" }, "Sort by data used"), h("option", { value: "seen" }, "Sort by last seen"));
   sort.value = sortBy;
   const empty = h("div", { class: "empty", hidden: true });
-  let list = [];
-  main.append(h("div", { class: "head" }, h("h1", {}, "VPN users"), h("div", { class: "row" }, h("button", { class: "primary", onclick: () => editUser(null, reload) }, "Add user"))),
+  let list = [], archived = [], showDeleted = false;
+  const add = h("button", { class: "primary", onclick: () => editUser(null, reload) }, "Add user");
+  const deleted = h("button", { "aria-pressed": "false", onclick: () => { showDeleted = !showDeleted; draw(); } }, "Show deleted users");
+  main.append(h("div", { class: "head" }, h("h1", {}, "VPN users"), h("div", { class: "row" }, deleted, add)),
     h("section", { class: "card" }, h("div", { class: "card-head" }, search, h("div", {}, sort)),
       h("div", { class: "scroll" }, h("table", { class: "cards" }, h("thead", {}, h("tr", {}, ["Name", "Status", "Speed now", "Data used", ""].map((t) => h("th", {}, t)))), body), empty)));
   function draw() {
     const q = search.value.trim().toLowerCase();
-    const shown = list.filter((u) => (u.name + " " + u.note + " " + u.ip).toLowerCase().includes(q));
+    const current = showDeleted ? archived : list;
+    deleted.textContent = showDeleted ? "Show VPN users" : `Show deleted users (${archived.length})`;
+    deleted.setAttribute("aria-pressed", String(showDeleted));
+    add.hidden = showDeleted;
+    const shown = current.filter((u) => (u.name + " " + u.note + " " + u.ip).toLowerCase().includes(q));
     shown.sort((a, b) => sortBy === "used" ? b.month_down + b.month_up - a.month_down - a.month_up : sortBy === "seen" ? b.handshake - a.handshake : a.name.localeCompare(b.name));
     const focused = document.activeElement?.dataset?.key;
     body.replaceChildren(...shown.map((u) => {
       const usage = u.quota_bytes
-        ? [bytes(u.used_bytes) + " of " + bytes(u.quota_bytes), h("span", { class: "muted small" }, u.quota_period === "month" ? " this month" : " in total"), meter((100 * u.used_bytes) / u.quota_bytes)]
-        : [bytes(u.month_down + u.month_up), h("span", { class: "muted small" }, " this month")];
+        ? [bytes(u.used_bytes) + " of " + bytes(u.quota_bytes), h("span", { class: "muted small" }, u.quota_period === "month" ? (showDeleted ? " in deletion month" : " this month") : " in total"), meter((100 * u.used_bytes) / u.quota_bytes)]
+        : [bytes(u.month_down + u.month_up), h("span", { class: "muted small" }, showDeleted ? " in deletion month" : " this month")];
       return h("tr", {},
-        h("td", {}, h("button", { class: "linkish", "data-key": u.id + "n", onclick: () => userDetails(u.id, () => list, reload) }, u.name), h("div", { class: "muted small break" }, [u.note, u.expires_at && u.status !== "expired" ? "until " + date(u.expires_at) : ""].filter(Boolean).join(", ") || u.ip)),
-        h("td", {}, userState(u)),
+        h("td", {}, h("button", { class: "linkish", "data-key": u.id + "n", onclick: () => userDetails(u.id, () => current, reload) }, u.name), h("div", { class: "muted small break" }, [u.note, u.expires_at && u.status !== "expired" ? "until " + date(u.expires_at) : ""].filter(Boolean).join(", ") || u.ip)),
+        h("td", {}, userState(u), !!u.deleted_at && h("div", { class: "muted small" }, date(u.deleted_at))),
         h("td", { class: "num wide", "data-label": "Now" }, u.online ? "↓ " + bits(u.down_bps) + "  ↑ " + bits(u.up_bps) : h("span", { class: "muted" }, "-")),
         h("td", { class: "num wide" }, usage),
-        h("td", { class: "wide" }, h("div", { class: "row end" },
+        h("td", { class: "wide" }, h("div", { class: "row end" }, showDeleted ? h("button", { onclick: () => userDetails(u.id, () => archived, reload) }, "View data") : [
           h("button", { "data-key": u.id + "c", onclick: () => connectUser(u, reload) }, "Connect"),
-          h("button", { "data-key": u.id + "e", onclick: act(async () => { await api("POST", `users/${u.id}/enabled`, { enabled: !u.enabled }); toast(u.enabled ? u.name + " is paused" : u.name + " is enabled"); await reload(); }) }, u.enabled ? "Pause" : "Enable"))));
+          h("button", { "data-key": u.id + "e", onclick: act(async () => { await api("POST", `users/${u.id}/enabled`, { enabled: !u.enabled }); toast(u.enabled ? u.name + " is paused" : u.name + " is enabled"); await reload(); }) }, u.enabled ? "Pause" : "Enable"),
+          h("button", { class: "danger", onclick: () => deleteUser(u, reload) }, "Delete")])));
     }));
     if (focused) document.querySelector(`[data-key="${CSS.escape(focused)}"]`)?.focus();
     empty.hidden = shown.length > 0;
-    empty.textContent = list.length ? "No user matches your search." : "No users yet. Add one for every phone or computer.";
+    empty.textContent = current.length ? "No user matches your search." : showDeleted ? "No deleted users." : "No users yet. Add one for every phone or computer.";
   }
-  const reload = every(() => api("GET", "users"), (d) => { list = d; draw(); });
+  const reload = every(() => Promise.all([api("GET", "users"), api("GET", "users?deleted=true")]), ([active, removed]) => { list = active; archived = removed; draw(); });
 }
 
 const GB = 1e9;
@@ -417,22 +425,30 @@ function connectUser(u, after) {
     closeRow(h("a", { class: "btn primary", href: `/api/users/${u.id}/config`, download: "" }, "Download file")));
 }
 
+function deleteUser(u, after) {
+  confirmBox("Delete " + u.name + "?", "VPN access will be revoked. The user record and saved traffic history will remain in Deleted users.", "Delete", async () => {
+    await api("DELETE", "users/" + u.id);
+    toast(u.name + " was deleted");
+    await after();
+  });
+}
+
 function userDetails(id, list, after) {
   const u = list().find((x) => x.id === id);
   if (!u) return;
   const limit = (k) => (k ? k / 1000 + " Mbit/s" : "no limit");
   const reopen = async () => { d.close(); await after(); };
   const d = dialog(u.name, h("div", {}, userState(u)),
-    h("dl", { class: "facts" }, ...[["VPN address", u.ip], ["Connected from", u.endpoint || "-"], ["This month", `${bytes(u.month_down)} down, ${bytes(u.month_up)} up`], ["Since last reset", `${bytes(u.total_down)} down, ${bytes(u.total_up)} up`],
+    h("dl", { class: "facts" }, ...[["VPN address", u.ip], ["Connected from", u.endpoint || "-"], [u.deleted_at ? "Month of deletion" : "This month", `${bytes(u.month_down)} down, ${bytes(u.month_up)} up`], ["Since last reset", `${bytes(u.total_down)} down, ${bytes(u.total_up)} up`],
       ["Data limit", u.quota_bytes ? bytes(u.quota_bytes) + (u.quota_period === "month" ? " per month" : " in total") : "no limit"], ["Speed limit", `${limit(u.down_kbps)} down, ${limit(u.up_kbps)} up`],
-      ["Access until", u.expires_at ? date(u.expires_at - 1) : "no end"], ["Added", date(u.created_at)], u.note && ["Note", u.note]].filter(Boolean).flatMap(([k, t]) => [h("dt", {}, k), h("dd", {}, t)])),
-    h("h2", {}, "Traffic per day"), dayBars(u.days),
-    h("div", { class: "row" },
+      ["Access until", u.expires_at ? date(u.expires_at - 1) : "no end"], ["Added", date(u.created_at)], u.deleted_at && ["Deleted", new Date(u.deleted_at * 1000).toLocaleString()], u.handshake && ["Last connected", new Date(u.handshake * 1000).toLocaleString()], u.note && ["Note", u.note]].filter(Boolean).flatMap(([k, t]) => [h("dt", {}, k), h("dd", {}, t)])),
+    h("h2", {}, u.deleted_at ? "Traffic during the last 30 days before deletion" : "Traffic per day"), dayBars(u.days, u.deleted_at),
+    !u.deleted_at && h("div", { class: "row" },
       h("button", { onclick: () => { d.close(); editUser(u, after); } }, "Edit"),
       h("button", { onclick: () => { d.close(); connectUser(u, after); } }, "Connect"),
       h("button", { onclick: act(async () => { await api("POST", `users/${id}/reset`); toast("Counter set to zero"); await reopen(); }) }, "Reset data counter"),
       h("button", { onclick: () => confirmBox("Make new keys?", u.name + " is disconnected until the device is set up again with the new QR code.", "Make new keys", async () => { await api("POST", `users/${id}/keys`); await reopen(); connectUser({ ...u, has_config: true }, after); }) }, "New keys"),
-      h("button", { class: "danger", onclick: () => confirmBox("Delete " + u.name + "?", "The device loses access at once and the traffic history is deleted. This cannot be undone.", "Delete", async () => { await api("DELETE", "users/" + id); toast(u.name + " was deleted"); await reopen(); }) }, "Delete")),
+      h("button", { class: "danger", onclick: () => deleteUser(u, reopen) }, "Delete")),
     closeRow());
 }
 
@@ -445,13 +461,23 @@ async function pageProxy(main) {
   try { p = await api("GET", "proxy"); } catch (e) { if (mine === turn && !(e instanceof SignedOut)) missing(main, "The Telegram proxy"); return; }
   if (mine !== turn) return;
   const tiles = h("div", { class: "tiles" }), days = h("div");
+  const manual = [["Proxy type", "MTProto"], ["Server", p.server], ["Port", String(p.port)], ["Secret", p.secret]];
   main.append(h("div", { class: "stack" }, tiles,
     h("div", { class: "grid2" },
-      h("section", { class: "card stack" }, h("h2", {}, "Share the proxy"), h("p", { class: "muted" }, "Open the link on a phone with Telegram, or scan the code. Everybody uses the same link."),
-        h("div", { class: "row" }, h("a", { class: "btn primary", href: p.link, target: "_blank", rel: "noreferrer" }, "Open in Telegram"), h("button", { onclick: act(() => copy(p.link)) }, "Copy link")),
+      h("section", { class: "card stack" }, h("h2", {}, "Share the proxy"), h("p", { class: "muted" }, "Choose your device to open Telegram, or scan the code. Both links use the same proxy."),
+        h("div", { class: "row" },
+          h("a", { class: "btn primary", href: p.link, target: "_blank", rel: "noreferrer" }, "Open on iPhone"),
+          h("a", { class: "btn primary", href: p.android_link }, "Open on Android")),
+        h("div", { class: "row" },
+          h("button", { onclick: act(() => copy(p.link)) }, "Copy iPhone link"),
+          h("button", { onclick: act(() => copy(p.android_link)) }, "Copy Android link")),
         h("div", { class: "qr" }, h("img", { src: "/api/proxy/qr", alt: "QR code with the proxy link" }))),
-      h("section", { class: "card stack" }, h("h2", {}, "Details"),
-        h("dl", { class: "facts" }, ...[["Server", p.server], ["Port", String(p.port)], ["Secret", p.secret], ["Looks like", p.domain]].flatMap(([k, t]) => [h("dt", {}, k), h("dd", {}, t)])),
+      h("section", { class: "card stack" }, h("h2", {}, "Manual proxy configuration"),
+        h("p", { class: "muted" }, "If neither link opens, go to Telegram Settings > Data and Storage > Proxy Settings, add an MTProto proxy and enter these values."),
+        manual.map(([label, value]) => h("div", { class: "proxy-field" },
+          field(label, h("input", { value, readonly: true, spellcheck: "false" })),
+          h("button", { "aria-label": "Copy " + label.toLowerCase(), onclick: act(() => copy(value)) }, "Copy"))),
+        h("div", { class: "row" }, h("button", { onclick: act(() => copy(manual.map(([label, value]) => label + ": " + value).join("\n"))) }, "Copy all proxy details")),
         h("p", { class: "muted small" }, "To anyone watching, the connection looks like a visit to " + p.domain + "."),
         h("div", {}, h("button", { onclick: newLink }, "Make a new link")))),
     h("section", { class: "card" }, h("div", { class: "card-head" }, h("h2", {}, "Traffic per day")), days)));
@@ -466,6 +492,52 @@ async function pageProxy(main) {
   every(() => api("GET", "proxy"), (x) => tiles.replaceChildren(
     tile("Status", x.running ? "Running" : "Not running", x.running ? "" : "See the Server page"), tile("Connections", count(x.connections), "right now"),
     tile("Speed now", bits(x.down_bps + x.up_bps)), tile("This month", bytes(x.month_down + x.month_up), "In total " + bytes(x.total_down + x.total_up))));
+}
+
+// ---- WhatsApp proxy ----
+async function pageWhatsApp(main) {
+  main.append(h("div", { class: "head" }, h("h1", {}, "WhatsApp proxy")));
+  const mine = turn, content = h("div", { class: "stack" });
+  main.append(content);
+  let p;
+  try { p = await api("GET", "whatsapp"); } catch (e) { if (mine === turn) fail(e); return; }
+  if (mine !== turn) return;
+  if (!p.installed) {
+    content.append(h("section", { class: "card stack" }, h("h2", {}, "WhatsApp proxy is not installed"),
+      h("p", {}, "Build this version of VPN panel and run the installer with --with-whatsapp. See the README for setup and ports.")));
+    return;
+  }
+  const status = h("div", { class: "tiles" });
+  const details = [["Proxy host", p.host], ["Chat port", String(p.chat_port)], ["Media port", String(p.media_port)]];
+  const controls = h("div", { class: "row" });
+  const update = (x) => {
+    status.replaceChildren(tile("Service", x.state === "active" ? "Running" : x.state === "activating" ? "Starting" : x.state === "failed" ? "Failed" : x.state === "inactive" ? "Stopped" : "Unknown"),
+      tile("Proxy sessions", x.connections == null ? "Unavailable" : count(x.connections), "Current HAProxy sessions"));
+    const running = x.state === "active" || x.state === "activating";
+    const action = (name) => act(async () => {
+      await api("POST", "services/whatsapp/" + name);
+      if (mine === turn) route();
+    });
+    controls.replaceChildren(
+      h("button", { onclick: action(running ? "restart" : "start") }, running ? "Restart" : "Start"),
+      ...(running ? [h("button", { class: "danger", onclick: () => confirmBox("Stop WhatsApp proxy?", "This disconnects WhatsApp users of this proxy.", "Stop", async () => {
+        await api("POST", "services/whatsapp/stop");
+        if (mine === turn) route();
+      }) }, "Stop")] : []),
+      h("a", { class: "btn", href: "#server" }, "Service logs"));
+  };
+  update(p);
+  content.append(status, h("div", { class: "grid2" },
+    h("section", { class: "card stack" }, h("h2", {}, "Manual proxy configuration"),
+      details.map(([label, value]) => h("div", { class: "proxy-field" },
+        field(label, h("input", { value, readonly: true, spellcheck: "false" })),
+        h("button", { "aria-label": "Copy " + label.toLowerCase(), onclick: act(() => copy(value)) }, "Copy"))),
+      h("div", { class: "row" }, h("button", { onclick: act(() => copy(details.map(([label, value]) => label + ": " + value).join("\n"))) }, "Copy all proxy details"))),
+    h("section", { class: "card stack" }, h("h2", {}, "Connect on iPhone or Android"),
+      h("ol", {}, ["Open WhatsApp and go to Settings.", "Open Storage and data, then Proxy.", "Choose Set up proxy and enter the host, chat port and media port shown here.", "Save and check the connection."].map(t => h("li", {}, t))),
+      h("p", { class: "muted small" }, "Supports messages and media. Voice and video calls are not supported by WhatsApp proxies."),
+      h("h2", {}, "Service controls"), controls)));
+  every(() => api("GET", "whatsapp"), update);
 }
 
 // ---- ad blocking ----
@@ -498,8 +570,8 @@ async function pageAdblock(main) {
       })),
       h("div", { class: "tiles" }, tile("Lookups", count(t.num_dns_queries), "last 7 days"), tile("Blocked", count(t.num_blocked_filtering), pct(share) + " of all lookups"),
         tile("Average answer time", Math.round(t.avg_processing_time * 1000) + " ms"), tile("Block rules", count((d.filters || []).filter((f) => f.enabled).reduce((n, f) => n + f.rules_count, 0)), ((n) => n + (n === 1 ? " list" : " lists"))((d.filters || []).filter((f) => f.enabled).length))),
-      h("section", { class: "card stack" }, h("h2", {}, "Block apps"), h("p", { class: "muted" }, "Tap an app to block it for everyone on the VPN. Blocked apps are red."),
-        h("div", { class: "chips" }, services.map((x) => h("button", { "aria-pressed": String(blocked.has(x.id)), onclick: act(async () => { await api("POST", "adguard/services", { id: x.id, blocked: !blocked.has(x.id) }); await load(); }) }, x.name, blocked.has(x.id) ? " (blocked)" : ""))),
+      h("section", { class: "card stack" }, h("h2", {}, "Block apps"), !on && h("p", { class: "err", role: "status" }, "Protection is off. Selected apps are not currently blocked."), d.dns_ok === false && h("p", { class: "err", role: "status" }, "AdGuard DNS is unavailable. VPN users temporarily use public DNS without filtering."), d.force_dns === false && h("p", { class: "muted" }, "Forced VPN DNS is off; some devices may bypass blocking."), h("p", { class: "muted" }, "Tap an app to block or unblock it for VPN users. Blocking an app enables protection, enforces VPN DNS and removes any global app-unblocking schedule. Reconnect the VPN and restart the app if it has cached connections. Disable strict Private DNS on Android; DNS-over-HTTPS or direct IP connections can still bypass DNS blocking."),
+        h("div", { class: "chips" }, services.map((x) => h("button", { "aria-pressed": String(blocked.has(x.id)), onclick: act(async () => { const want = !blocked.has(x.id); try { await api("POST", "adguard/services", { id: x.id, blocked: want }); toast(x.name + (want ? " blocked" : " unblocked")); } finally { await load(); } }) }, x.name, blocked.has(x.id) ? " (blocked)" : ""))),
         h("div", {}, h("button", { onclick: () => { showAll = !showAll; load(); } }, showAll ? "Show fewer" : `Show all ${d.services.length} apps`))),
       h("section", { class: "card stack" }, h("h2", {}, "Block or allow a site"),
         h("form", { class: "row", onsubmit: (e) => e.preventDefault() }, h("div", {}, site), h("button", { type: "button", onclick: rule("block") }, "Block"), h("button", { type: "button", onclick: rule("allow") }, "Always allow")),
@@ -526,7 +598,7 @@ function pageServer(main) {
         h("td", { class: "num wide", "data-label": "Memory" }, x.memory ? mem(x.memory) : "-"),
         h("td", { class: "wide" }, h("div", { class: "row end" }, h("button", { onclick: logs(x) }, "Log"),
           running || x.id === "panel" ? h("button", { onclick: doIt(x, "restart", "was restarted") }, "Restart") : h("button", { onclick: doIt(x, "start", "was started") }, "Start"),
-          running && x.id !== "panel" && h("button", { onclick: () => confirmBox("Stop " + x.name + "?", x.id === "vpn" ? "Everyone is disconnected from the VPN. If you opened this panel through the VPN, you lose it too." : x.id === "adguard" ? "Ads are no longer blocked. VPN users keep internet access through a public DNS server." : "Telegram stops working for everyone who uses the proxy.", "Stop", async () => { await api("POST", `services/${x.id}/stop`); go(); }) }, "Stop"))));
+          running && x.id !== "panel" && h("button", { onclick: () => confirmBox("Stop " + x.name + "?", x.id === "vpn" ? "Everyone is disconnected from the VPN. If you opened this panel through the VPN, you lose it too." : x.id === "adguard" ? "Ads are no longer blocked. VPN users keep internet access through a public DNS server." : x.id === "whatsapp" ? "WhatsApp users of this proxy will be disconnected." : "Telegram stops working for everyone who uses the proxy.", "Stop", async () => { await api("POST", `services/${x.id}/stop`); go(); }) }, "Stop"))));
     }));
     facts.replaceChildren(...[["Name", y.hostname], ["System", y.os], ["Kernel", y.kernel], ["Processors", String(y.cpus)], ["Running for", span(y.uptime)], ["Swap", y.swap_total ? mem(y.swap_used) + " of " + mem(y.swap_total) : "none"], ["Panel version", d.version]].flatMap(([k, t]) => [h("dt", {}, k), h("dd", {}, t)]));
     events.replaceChildren(ev.length ? h("ul", { class: "plain" }, ev.slice(0, 50).map((x) => h("li", {}, h("span", { class: "break" }, x.text), h("span", { class: "muted small num" }, (x.ip ? x.ip + ", " : "") + dateTime(x.time))))) : h("div", { class: "empty" }, "Nothing yet."));
@@ -544,7 +616,7 @@ async function pageSettings(main) {
   const host = h("input", { value: v.public_host, required: true, autocapitalize: "none" });
   const port = (n, min) => h("input", { type: "number", min, max: 65535, value: n, required: true });
   const vpn = port(v.vpn_public_port, 1), px = port(v.proxy_public_port || 443, 1), pn = port(v.panel_public_port, 0);
-  const force = toggle("Send all DNS lookups to AdGuard Home", "Blocks ads even on devices set to another DNS server.", v.force_dns), iso = toggle("Keep VPN users apart", "Devices on the VPN cannot reach each other.", v.isolate);
+  const force = toggle("Send all DNS lookups to AdGuard Home", "Redirects ordinary DNS and rejects DNS-over-TLS/QUIC while AdGuard is available. Strict Private DNS must be disabled; DNS-over-HTTPS may bypass filtering.", v.force_dns), iso = toggle("Keep VPN users apart", "Devices on the VPN cannot reach each other.", v.isolate);
   const err = h("p", { class: "err", role: "alert" });
   const save = h("button", { class: "primary" }, "Save");
   const cur = h("input", { type: "password", autocomplete: "current-password", required: true }), nw = h("input", { type: "password", autocomplete: "new-password", minlength: 10, maxlength: 72, required: true });

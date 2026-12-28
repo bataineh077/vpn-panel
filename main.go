@@ -95,12 +95,41 @@ func setup(args []string) error {
 	pubPanel := fs.Int("public-panel-port", -1, "public TCP port of the panel, 0 if not reachable")
 	domain := fs.String("proxy-domain", "www.cloudflare.com", "site the proxy pretends to be")
 	noProxy := fs.Bool("no-proxy", false, "leave out the Telegram proxy")
+	withWA := fs.Bool("with-whatsapp", false, "install WhatsApp proxy")
+	noWA := fs.Bool("no-whatsapp", false, "leave out WhatsApp proxy")
+	waChat := fs.Int("whatsapp-chat-port", 0, "local TCP chat port")
+	waMedia := fs.Int("whatsapp-media-port", 0, "local TCP media port")
+	waMetrics := fs.Int("whatsapp-metrics-port", 0, "loopback metrics port")
+	pubWAChat := fs.Int("public-whatsapp-chat-port", 0, "forwarded public chat port")
+	pubWAMedia := fs.Int("public-whatsapp-media-port", 0, "forwarded public media port")
 	noAGH := fs.Bool("no-adguard", false, "leave out AdGuard Home")
 	importConf := fs.String("import-awg", "", "take over this AmneziaWG server config")
 	importClient := fs.String("import-client", "", "client config of an imported user")
 	clientName := fs.String("import-client-name", "", "name for that user")
 	importMTG := fs.String("import-mtg", "", "take over the secret and port from this mtg config")
 	fs.Parse(args)
+	var waPortError error
+	fs.Visit(func(f *flag.Flag) {
+		if strings.Contains(f.Name, "whatsapp") && strings.HasSuffix(f.Name, "-port") {
+			for _, p := range []struct {
+				name  string
+				value int
+			}{
+				{"whatsapp-chat-port", *waChat},
+				{"whatsapp-media-port", *waMedia},
+				{"whatsapp-metrics-port", *waMetrics},
+				{"public-whatsapp-chat-port", *pubWAChat},
+				{"public-whatsapp-media-port", *pubWAMedia},
+			} {
+				if f.Name == p.name && !validPort(p.value) {
+					waPortError = fmt.Errorf("%s must be between 1 and 65535", p.name)
+				}
+			}
+		}
+	})
+	if waPortError != nil {
+		return waPortError
+	}
 
 	c, err := loadConfig()
 	fresh := errors.Is(err, os.ErrNotExist)
@@ -173,6 +202,29 @@ func setup(args []string) error {
 	}
 	pair(&c.VPN.Port, &c.VPN.PublicPort, *vpnPort, *pubVPN)
 	pair(&c.Proxy.Port, &c.Proxy.PublicPort, *proxyPort, *pubProxy)
+	if *withWA && *noWA {
+		return errors.New("choose either --with-whatsapp or --no-whatsapp")
+	}
+	if *withWA {
+		c.WhatsApp.Installed = true
+	}
+	if *noWA {
+		c.WhatsApp.Installed = false
+	}
+	if c.WhatsApp.Installed {
+		if c.WhatsApp.ChatPort == 0 {
+			c.WhatsApp.ChatPort = 9444
+		}
+		if c.WhatsApp.MediaPort == 0 {
+			c.WhatsApp.MediaPort = 587
+		}
+		if c.WhatsApp.MetricsPort == 0 {
+			c.WhatsApp.MetricsPort = 8199
+		}
+		pair(&c.WhatsApp.ChatPort, &c.WhatsApp.PublicChatPort, *waChat, *pubWAChat)
+		pair(&c.WhatsApp.MediaPort, &c.WhatsApp.PublicMediaPort, *waMedia, *pubWAMedia)
+		set(&c.WhatsApp.MetricsPort, *waMetrics)
+	}
 	set(&c.Panel.Port, *panelPort)
 	if fresh {
 		c.Panel.PublicPort = c.Panel.Port
@@ -196,6 +248,11 @@ func setup(args []string) error {
 	}
 	if err := c.save(); err != nil {
 		return err
+	}
+	if c.WhatsApp.Installed {
+		if err := writeWhatsAppEnv(c); err != nil {
+			return err
+		}
 	}
 	if err := ensureCert(c); err != nil {
 		return err
@@ -286,6 +343,17 @@ func info() error {
 	fmt.Println()
 	if c.Proxy.Installed {
 		fmt.Printf("Telegram proxy:         %s\n", proxyLink(c))
+		fmt.Printf("Android proxy link:     %s\n", proxyAndroidLink(c))
+		fmt.Printf("Proxy type:             MTProto\n")
+		fmt.Printf("Proxy server:           %s\n", c.PublicHost)
+		fmt.Printf("Proxy port:             %d\n", c.Proxy.PublicPort)
+		fmt.Printf("Proxy secret:           %s\n", c.Proxy.Secret)
+	}
+	if c.WhatsApp.Installed {
+		fmt.Printf("WhatsApp proxy host:    %s\n", c.PublicHost)
+		fmt.Printf("WhatsApp chat port:     %d\n", c.WhatsApp.PublicChatPort)
+		fmt.Printf("WhatsApp media port:    %d\n", c.WhatsApp.PublicMediaPort)
+		fmt.Printf("WhatsApp metrics:       127.0.0.1:%d\n", c.WhatsApp.MetricsPort)
 	}
 	if fp := certFingerprint(); fp != "" {
 		fmt.Printf("Certificate SHA-256:    %s\n", fp)
@@ -351,6 +419,11 @@ func restore(args []string) error {
 	// What is installed on this machine does not change, and AdGuard Home
 	// keeps the password it was set up with.
 	c.Proxy.Installed, c.AdGuard = old.Proxy.Installed, old.AdGuard
+	// Preserve the container's local and forwarded ports on this server.
+	c.WhatsApp = old.WhatsApp
+	if err := c.validate(); err != nil {
+		return err
+	}
 	if c.gateway() != old.gateway() && old.AdGuard.Installed {
 		return fmt.Errorf("the backup uses the VPN network %s but this server uses %s; reinstall without AdGuard Home first", c.subnet(), old.subnet())
 	}

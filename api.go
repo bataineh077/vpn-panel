@@ -98,6 +98,7 @@ func (a *App) routes() http.Handler {
 	private("GET /api/proxy", a.apiProxy)
 	private("GET /api/proxy/qr", a.apiProxyQR)
 	private("POST /api/proxy/secret", a.apiProxySecret)
+	private("GET /api/whatsapp", a.apiWhatsApp)
 	private("GET /api/adguard", a.apiAdGuard)
 	private("POST /api/adguard/protection", a.apiAdGuardProtection)
 	private("POST /api/adguard/rule", a.apiAdGuardRule)
@@ -179,12 +180,23 @@ func (a *App) apiOverview(w http.ResponseWriter, r *http.Request) (any, error) {
 
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	var online, paused int
+	var users, online, paused int
 	var down, up float64
 	var today, month [2]uint64
 	for _, u := range a.cfg.Users {
 		g := a.usageOf(u.ID)
-		if isOnline(g, now) {
+		// Keep historical totals even when the associated account is deleted.
+		today[0] += g.Days[day][0]
+		today[1] += g.Days[day][1]
+		if g.Month == now.Format("2006-01") {
+			month[0] += g.MonthDown
+			month[1] += g.MonthUp
+		}
+		if u.DeletedAt != 0 {
+			continue
+		}
+		users++
+		if userStatus(u, g, now) == "active" && isOnline(g, now) {
 			online++
 		}
 		if userStatus(u, g, now) != "active" {
@@ -192,14 +204,10 @@ func (a *App) apiOverview(w http.ResponseWriter, r *http.Request) (any, error) {
 		}
 		down += g.downBps
 		up += g.upBps
-		today[0] += g.Days[day][0]
-		today[1] += g.Days[day][1]
-		month[0] += g.MonthDown
-		month[1] += g.MonthUp
 	}
 	return map[string]any{
 		"version": version, "system": a.metrics.current(), "services": services,
-		"users": len(a.cfg.Users), "online": online, "paused": paused,
+		"users": users, "online": online, "paused": paused,
 		"down_bps": down, "up_bps": up, "today": today, "month": month,
 		"proxy_connections": a.proxyNow.Connections, "proxy": a.cfg.Proxy.Installed, "adguard": a.cfg.AdGuard.Installed,
 	}, nil
@@ -244,6 +252,7 @@ type userView struct {
 	Online      bool        `json:"online"`
 	HasConfig   bool        `json:"has_config"`
 	CreatedAt   int64       `json:"created_at"`
+	DeletedAt   int64       `json:"deleted_at"`
 	ExpiresAt   int64       `json:"expires_at"`
 	QuotaBytes  uint64      `json:"quota_bytes"`
 	QuotaPeriod string      `json:"quota_period"`
@@ -266,17 +275,25 @@ func (a *App) apiUsers(w http.ResponseWriter, r *http.Request) (any, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	out := []userView{}
+	deleted := r.URL.Query().Get("deleted") == "true"
 	for _, u := range a.cfg.Users {
+		if (u.DeletedAt != 0) != deleted {
+			continue
+		}
 		g := a.usageOf(u.ID)
+		end := now
+		if deleted {
+			end = time.Unix(u.DeletedAt, 0)
+		}
 		days := make([][2]uint64, 30)
 		for i := range days {
-			days[i] = g.Days[now.AddDate(0, 0, i-29).Format("2006-01-02")]
+			days[i] = g.Days[end.AddDate(0, 0, i-29).Format("2006-01-02")]
 		}
 		st := userStatus(u, g, now)
 		out = append(out, userView{
 			ID: u.ID, Name: u.Name, Note: u.Note, IP: u.IP, Enabled: u.Enabled, Status: st,
-			Online: st == "active" && isOnline(g, now), HasConfig: u.PrivateKey != "",
-			CreatedAt: u.CreatedAt, ExpiresAt: u.ExpiresAt, QuotaBytes: u.QuotaBytes, QuotaPeriod: u.QuotaPeriod,
+			Online: st == "active" && isOnline(g, now), HasConfig: !deleted && u.PrivateKey != "",
+			CreatedAt: u.CreatedAt, DeletedAt: u.DeletedAt, ExpiresAt: u.ExpiresAt, QuotaBytes: u.QuotaBytes, QuotaPeriod: u.QuotaPeriod,
 			UsedBytes: usedBytes(u, g), DownKbps: u.DownKbps, UpKbps: u.UpKbps,
 			DownBps: g.downBps, UpBps: g.upBps, Handshake: g.Handshake, Endpoint: g.Endpoint,
 			TotalDown: g.TotalDown, TotalUp: g.TotalUp, MonthDown: g.MonthDown, MonthUp: g.MonthUp, Days: days,
@@ -307,7 +324,9 @@ func (a *App) after() error {
 	}
 	if c := a.snapshot(); c.AdGuard.Installed {
 		go func() {
-			if err := a.agh.syncNames(c); err != nil {
+			a.applyMu.Lock()
+			defer a.applyMu.Unlock()
+			if err := a.agh.syncNames(a.snapshot()); err != nil {
 				log.Printf("AdGuard Home names: %v", err)
 			}
 		}()
@@ -428,16 +447,19 @@ func (a *App) apiUserDelete(w http.ResponseWriter, r *http.Request) (any, error)
 			return errNoUser
 		}
 		name = u.Name
-		c.Users = slices.DeleteFunc(c.Users, func(x *User) bool { return x.ID == id })
+		u.DeletedAt, u.Enabled = time.Now().Unix(), false
 		return nil
 	})
 	if err != nil {
 		return nil, err
 	}
 	a.mu.Lock()
-	delete(a.usage, id)
+	g := a.usageOf(id)
+	g.downBps, g.upBps = 0, 0
+	g.rollMonth(time.Now())
 	a.mu.Unlock()
 	a.event(clientIP(r), "Deleted user "+name)
+	a.saveState()
 	return done, a.after()
 }
 
@@ -529,7 +551,7 @@ func (a *App) apiProxy(w http.ResponseWriter, r *http.Request) (any, error) {
 		days[i] = g.Days[now.AddDate(0, 0, i-29).Format("2006-01-02")]
 	}
 	return map[string]any{
-		"link": proxyLink(c), "server": c.PublicHost, "port": c.Proxy.PublicPort, "secret": c.Proxy.Secret, "domain": c.Proxy.Domain,
+		"link": proxyLink(c), "android_link": proxyAndroidLink(c), "server": c.PublicHost, "port": c.Proxy.PublicPort, "secret": c.Proxy.Secret, "domain": c.Proxy.Domain,
 		"running": a.proxyNow.OK, "connections": a.proxyNow.Connections,
 		"down_bps": g.downBps, "up_bps": g.upBps, "total_down": g.TotalDown, "total_up": g.TotalUp,
 		"month_down": g.MonthDown, "month_up": g.MonthUp, "days": days,
@@ -618,12 +640,18 @@ func (a *App) apiAdGuard(w http.ResponseWriter, r *http.Request) (any, error) {
 			return nil, httpError{http.StatusBadGateway, err.Error()}
 		}
 	}
+	a.mu.Lock()
+	c, dnsOK := a.cfg.clone(), a.dnsOK
+	a.mu.Unlock()
 	names := map[string]string{}
-	for _, u := range a.snapshot().Users {
-		names[u.IP] = u.Name
+	for _, u := range c.Users {
+		if u.DeletedAt == 0 {
+			names[u.IP] = u.Name
+		}
 	}
 	return map[string]any{"status": status, "stats": stats, "filters": filt.Filters, "rules": nonNil(filt.Rules),
-		"services": all.Services, "blocked_services": nonNil(blocked.IDs), "names": names}, nil
+		"services": all.Services, "blocked_services": nonNil(blocked.IDs), "names": names,
+		"dns_ok": dnsOK, "force_dns": c.VPN.ForceDNS}, nil
 }
 
 func nonNil(s []string) []string {
@@ -641,6 +669,8 @@ func (a *App) apiAdGuardProtection(w http.ResponseWriter, r *http.Request) (any,
 	if err := a.needAdGuard(); err != nil {
 		return nil, err
 	}
+	a.applyMu.Lock()
+	defer a.applyMu.Unlock()
 	if err := a.agh.call("POST", "protection", map[string]any{"enabled": in.Enabled}, nil); err != nil {
 		return nil, err
 	}
@@ -707,26 +737,27 @@ func (a *App) apiAdGuardServices(w http.ResponseWriter, r *http.Request) (any, e
 	if err := a.needAdGuard(); err != nil {
 		return nil, err
 	}
+	// Serialize changes to AdGuard and its firewall with the VPN's other updates.
 	a.applyMu.Lock()
 	defer a.applyMu.Unlock()
-	cur := map[string]any{}
-	if err := a.agh.call("GET", "blocked_services/get", nil, &cur); err != nil {
+	if err := a.agh.setBlockedService(in.ID, in.Blocked, a.snapshot()); err != nil {
 		return nil, err
-	}
-	ids := []string{}
-	if l, ok := cur["ids"].([]any); ok {
-		for _, x := range l {
-			if s, ok := x.(string); ok && s != in.ID {
-				ids = append(ids, s)
-			}
-		}
 	}
 	if in.Blocked {
-		ids = append(ids, in.ID)
-	}
-	cur["ids"] = ids
-	if err := a.agh.call("PUT", "blocked_services/update", cur, nil); err != nil {
-		return nil, err
+		if err := a.change(func(c *Config) error { c.VPN.ForceDNS = true; return nil }); err != nil {
+			return nil, fmt.Errorf("app list saved, but DNS enforcement could not be saved: %w", err)
+		}
+		a.mu.Lock()
+		c, dnsOK := a.cfg.clone(), a.dnsOK
+		a.mu.Unlock()
+		if !dnsOK {
+			return nil, fmt.Errorf("app list saved, but AdGuard DNS is unavailable; blocking will resume when it recovers")
+		}
+		if ifaceUp() {
+			if err := firewallUp(c, dnsOK); err != nil {
+				return nil, fmt.Errorf("app list saved, but DNS enforcement failed: %w", err)
+			}
+		}
 	}
 	a.event(clientIP(r), map[bool]string{true: "Blocked the app ", false: "Unblocked the app "}[in.Blocked]+in.ID)
 	return done, nil
