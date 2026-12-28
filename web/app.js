@@ -227,6 +227,7 @@ const pages = {
   overview: ["Overview", ["M4 13h6V4H4z", "M14 20h6v-9h-6z", "M4 20h6v-3H4z", "M14 7h6V4h-6z"], pageOverview],
   users: ["VPN users", ["M9 11a3.500 3.500 0 1 0 0-7 3.500 3.500 0 0 0 0 7z", "M3 20c0-3.300 2.700-5.500 6-5.500s6 2.200 6 5.500", "M16 4.500a3.500 3.500 0 0 1 0 6.200", "M18 15c1.900.8 3 2.600 3 5"], pageUsers],
   proxy: ["Telegram", ["M21 4 3 11l6 2.500L18 7l-6.500 7.500L18 20z"], pageProxy],
+  whatsapp: ["WhatsApp", ["M21 11.5a8.5 8.5 0 0 1-12.5 7.5L3 21l2-6.5A8.5 8.5 0 1 1 21 11.5z", "M9 8c.5 4 2.5 6 6 7"], pageWhatsApp],
   adblock: ["Ad block", ["M12 3l8 3v5.500c0 4.800-3.400 8.200-8 9.500-4.600-1.300-8-4.700-8-9.500V6z", "M9 9l6 6", "M15 9l-6 6"], pageAdblock],
   server: ["Server", ["M4 4h16v7H4z", "M4 13h16v7H4z", "M8 7.500h.01", "M8 16.500h.01"], pageServer],
   settings: ["Settings", ["M4 7h9", "M17 7h3", "M15 9.200a2.200 2.200 0 1 0 0-4.400 2.200 2.200 0 0 0 0 4.400z", "M4 17h3", "M11 17h9", "M9 19.200a2.200 2.200 0 1 0 0-4.400 2.200 2.200 0 0 0 0 4.400z"], pageSettings],
@@ -445,13 +446,23 @@ async function pageProxy(main) {
   try { p = await api("GET", "proxy"); } catch (e) { if (mine === turn && !(e instanceof SignedOut)) missing(main, "The Telegram proxy"); return; }
   if (mine !== turn) return;
   const tiles = h("div", { class: "tiles" }), days = h("div");
+  const manual = [["Proxy type", "MTProto"], ["Server", p.server], ["Port", String(p.port)], ["Secret", p.secret]];
   main.append(h("div", { class: "stack" }, tiles,
     h("div", { class: "grid2" },
-      h("section", { class: "card stack" }, h("h2", {}, "Share the proxy"), h("p", { class: "muted" }, "Open the link on a phone with Telegram, or scan the code. Everybody uses the same link."),
-        h("div", { class: "row" }, h("a", { class: "btn primary", href: p.link, target: "_blank", rel: "noreferrer" }, "Open in Telegram"), h("button", { onclick: act(() => copy(p.link)) }, "Copy link")),
+      h("section", { class: "card stack" }, h("h2", {}, "Share the proxy"), h("p", { class: "muted" }, "Choose your device to open Telegram, or scan the code. Both links use the same proxy."),
+        h("div", { class: "row" },
+          h("a", { class: "btn primary", href: p.link, target: "_blank", rel: "noreferrer" }, "Open on iPhone"),
+          h("a", { class: "btn primary", href: p.android_link }, "Open on Android")),
+        h("div", { class: "row" },
+          h("button", { onclick: act(() => copy(p.link)) }, "Copy iPhone link"),
+          h("button", { onclick: act(() => copy(p.android_link)) }, "Copy Android link")),
         h("div", { class: "qr" }, h("img", { src: "/api/proxy/qr", alt: "QR code with the proxy link" }))),
-      h("section", { class: "card stack" }, h("h2", {}, "Details"),
-        h("dl", { class: "facts" }, ...[["Server", p.server], ["Port", String(p.port)], ["Secret", p.secret], ["Looks like", p.domain]].flatMap(([k, t]) => [h("dt", {}, k), h("dd", {}, t)])),
+      h("section", { class: "card stack" }, h("h2", {}, "Manual proxy configuration"),
+        h("p", { class: "muted" }, "If neither link opens, go to Telegram Settings > Data and Storage > Proxy Settings, add an MTProto proxy and enter these values."),
+        manual.map(([label, value]) => h("div", { class: "proxy-field" },
+          field(label, h("input", { value, readonly: true, spellcheck: "false" })),
+          h("button", { "aria-label": "Copy " + label.toLowerCase(), onclick: act(() => copy(value)) }, "Copy"))),
+        h("div", { class: "row" }, h("button", { onclick: act(() => copy(manual.map(([label, value]) => label + ": " + value).join("\n"))) }, "Copy all proxy details")),
         h("p", { class: "muted small" }, "To anyone watching, the connection looks like a visit to " + p.domain + "."),
         h("div", {}, h("button", { onclick: newLink }, "Make a new link")))),
     h("section", { class: "card" }, h("div", { class: "card-head" }, h("h2", {}, "Traffic per day")), days)));
@@ -466,6 +477,52 @@ async function pageProxy(main) {
   every(() => api("GET", "proxy"), (x) => tiles.replaceChildren(
     tile("Status", x.running ? "Running" : "Not running", x.running ? "" : "See the Server page"), tile("Connections", count(x.connections), "right now"),
     tile("Speed now", bits(x.down_bps + x.up_bps)), tile("This month", bytes(x.month_down + x.month_up), "In total " + bytes(x.total_down + x.total_up))));
+}
+
+// ---- WhatsApp proxy ----
+async function pageWhatsApp(main) {
+  main.append(h("div", { class: "head" }, h("h1", {}, "WhatsApp proxy")));
+  const mine = turn, content = h("div", { class: "stack" });
+  main.append(content);
+  let p;
+  try { p = await api("GET", "whatsapp"); } catch (e) { if (mine === turn) fail(e); return; }
+  if (mine !== turn) return;
+  if (!p.installed) {
+    content.append(h("section", { class: "card stack" }, h("h2", {}, "WhatsApp proxy is not installed"),
+      h("p", {}, "Build this version of VPN panel and run the installer with --with-whatsapp. See the README for setup and ports.")));
+    return;
+  }
+  const status = h("div", { class: "tiles" });
+  const details = [["Proxy host", p.host], ["Chat port", String(p.chat_port)], ["Media port", String(p.media_port)]];
+  const controls = h("div", { class: "row" });
+  const update = (x) => {
+    status.replaceChildren(tile("Service", x.state === "active" ? "Running" : x.state === "activating" ? "Starting" : x.state === "failed" ? "Failed" : x.state === "inactive" ? "Stopped" : "Unknown"),
+      tile("Proxy sessions", x.connections == null ? "Unavailable" : count(x.connections), "Current HAProxy sessions"));
+    const running = x.state === "active" || x.state === "activating";
+    const action = (name) => act(async () => {
+      await api("POST", "services/whatsapp/" + name);
+      if (mine === turn) route();
+    });
+    controls.replaceChildren(
+      h("button", { onclick: action(running ? "restart" : "start") }, running ? "Restart" : "Start"),
+      ...(running ? [h("button", { class: "danger", onclick: () => confirmBox("Stop WhatsApp proxy?", "This disconnects WhatsApp users of this proxy.", "Stop", async () => {
+        await api("POST", "services/whatsapp/stop");
+        if (mine === turn) route();
+      }) }, "Stop")] : []),
+      h("a", { class: "btn", href: "#server" }, "Service logs"));
+  };
+  update(p);
+  content.append(status, h("div", { class: "grid2" },
+    h("section", { class: "card stack" }, h("h2", {}, "Manual proxy configuration"),
+      details.map(([label, value]) => h("div", { class: "proxy-field" },
+        field(label, h("input", { value, readonly: true, spellcheck: "false" })),
+        h("button", { "aria-label": "Copy " + label.toLowerCase(), onclick: act(() => copy(value)) }, "Copy"))),
+      h("div", { class: "row" }, h("button", { onclick: act(() => copy(details.map(([label, value]) => label + ": " + value).join("\n"))) }, "Copy all proxy details"))),
+    h("section", { class: "card stack" }, h("h2", {}, "Connect on iPhone or Android"),
+      h("ol", {}, ["Open WhatsApp and go to Settings.", "Open Storage and data, then Proxy.", "Choose Set up proxy and enter the host, chat port and media port shown here.", "Save and check the connection."].map(t => h("li", {}, t))),
+      h("p", { class: "muted small" }, "Supports messages and media. Voice and video calls are not supported by WhatsApp proxies."),
+      h("h2", {}, "Service controls"), controls)));
+  every(() => api("GET", "whatsapp"), update);
 }
 
 // ---- ad blocking ----
@@ -526,7 +583,7 @@ function pageServer(main) {
         h("td", { class: "num wide", "data-label": "Memory" }, x.memory ? mem(x.memory) : "-"),
         h("td", { class: "wide" }, h("div", { class: "row end" }, h("button", { onclick: logs(x) }, "Log"),
           running || x.id === "panel" ? h("button", { onclick: doIt(x, "restart", "was restarted") }, "Restart") : h("button", { onclick: doIt(x, "start", "was started") }, "Start"),
-          running && x.id !== "panel" && h("button", { onclick: () => confirmBox("Stop " + x.name + "?", x.id === "vpn" ? "Everyone is disconnected from the VPN. If you opened this panel through the VPN, you lose it too." : x.id === "adguard" ? "Ads are no longer blocked. VPN users keep internet access through a public DNS server." : "Telegram stops working for everyone who uses the proxy.", "Stop", async () => { await api("POST", `services/${x.id}/stop`); go(); }) }, "Stop"))));
+          running && x.id !== "panel" && h("button", { onclick: () => confirmBox("Stop " + x.name + "?", x.id === "vpn" ? "Everyone is disconnected from the VPN. If you opened this panel through the VPN, you lose it too." : x.id === "adguard" ? "Ads are no longer blocked. VPN users keep internet access through a public DNS server." : x.id === "whatsapp" ? "WhatsApp users of this proxy will be disconnected." : "Telegram stops working for everyone who uses the proxy.", "Stop", async () => { await api("POST", `services/${x.id}/stop`); go(); }) }, "Stop"))));
     }));
     facts.replaceChildren(...[["Name", y.hostname], ["System", y.os], ["Kernel", y.kernel], ["Processors", String(y.cpus)], ["Running for", span(y.uptime)], ["Swap", y.swap_total ? mem(y.swap_used) + " of " + mem(y.swap_total) : "none"], ["Panel version", d.version]].flatMap(([k, t]) => [h("dt", {}, k), h("dd", {}, t)]));
     events.replaceChildren(ev.length ? h("ul", { class: "plain" }, ev.slice(0, 50).map((x) => h("li", {}, h("span", { class: "break" }, x.text), h("span", { class: "muted small num" }, (x.ip ? x.ip + ", " : "") + dateTime(x.time))))) : h("div", { class: "empty" }, "Nothing yet."));

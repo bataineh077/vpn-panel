@@ -4,6 +4,7 @@ One command turns a small Linux server into:
 
 - **AmneziaWG VPN**: a WireGuard VPN with masked traffic, for networks that block ordinary WireGuard
 - **Telegram proxy** ([mtg](https://github.com/9seconds/mtg)) that looks like a normal HTTPS site
+- **WhatsApp proxy** (optional), for chat and media on iPhone and Android
 - **AdGuard Home**: blocks ads and trackers for everyone on the VPN
 - **A web panel** to manage all of it, on a computer or a phone
 
@@ -21,7 +22,29 @@ At the end you see the address of the panel, the user name and the password. The
 
 Then open **VPN users**, press **Connect** next to "My phone", and scan the QR code with the **AmneziaWG** app ([iPhone](https://apps.apple.com/app/amneziawg/id6478942365), [Android](https://play.google.com/store/apps/details?id=org.amnezia.awg)). The ordinary WireGuard app does not work.
 
-**Update:** run the same command again. Users, keys and settings are kept.
+## Update an existing installation (mobile links and WhatsApp)
+
+Run this one command on an existing VPN panel server:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/bataineh077/vpn-panel/refs/heads/feature/whatsapp-proxy-mobile-links/update.sh | sudo bash
+```
+
+If already logged in as root, omit `sudo`. The updater automatically:
+
+- Saves a configuration backup in `/var/backups`.
+- Downloads this branch and a checksum-verified temporary Go compiler.
+- Tests and builds the updated panel, reusing the installed AmneziaWG tools.
+- Updates the existing installation, retaining users, keys, Telegram secret and settings.
+- Installs and enables the official WhatsApp proxy container.
+- Prints the new connection details and removes temporary build files.
+
+The update restarts services briefly. It requires outbound internet access, sufficient
+free disk space and RAM for compilation and Docker, and a server that supports Docker.
+On a small VPS, check storage before updating. If custom WhatsApp ports are needed,
+append installer options after `sudo bash -s --`, as documented below.
+Do not use the original main-branch install command to update this customized version:
+it downloads the upstream release instead.
 
 ## What the panel does
 
@@ -29,7 +52,8 @@ Then open **VPN users**, press **Connect** next to "My phone", and scan the QR c
 |---|---|
 | Overview | Who is online, current speed, data used, processor, memory, disk, charts for 1 hour to 30 days |
 | VPN users | Add, pause and delete users. QR code or file for each. Data limit, speed limits, last day of access, traffic per day |
-| Telegram | Link and QR code, connections, traffic, new link if the old one leaked |
+| Telegram | iPhone and Android links, QR code, manual proxy details, connections, traffic, new link if the old one leaked |
+| WhatsApp | Copyable chat and media settings, proxy status, available connection statistics, start/stop/restart |
 | Ad block | Switch blocking on or off, block apps such as TikTok, block or allow sites, full AdGuard Home |
 | Server | Restart services, read logs, activity list with sign-ins and changes |
 | Settings | Public address and ports, DNS, password, backup |
@@ -62,6 +86,52 @@ curl -fsSL https://raw.githubusercontent.com/bataineh077/vpn-panel/main/install.
 
 All options: `curl -fsSL .../install.sh | bash -s -- --help`
 
+## Telegram proxy links
+
+On the Telegram page, use the iPhone HTTPS link or the Android direct Telegram link.
+If neither opens, copy the MTProto proxy type, server, public port and secret from
+Manual proxy configuration and enter them in Telegram's proxy settings.
+
+## Optional WhatsApp proxy
+
+This version also supports the official [WhatsApp chat proxy](https://github.com/WhatsApp/proxy)
+for messages and media (not voice or video calls). It runs in a Docker container
+separate from Telegram, with its own systemd service. Build this modified source
+on Linux before installing; the upstream release does not contain these changes.
+
+```bash
+./build.sh amd64
+sudo ./install.sh --package dist/vpn-panel_linux_amd64.tar.gz --with-whatsapp
+```
+
+For ARM64, use `arm64` in both commands (the official image must support your architecture).
+The installer installs Docker if needed, pulls Meta's official image and starts the proxy.
+Docker needs extra disk space and RAM; check the available resources on a small VPS first.
+Existing installations are not automatically opted in, and subsequent updates of an
+enabled proxy keep it enabled. `--no-whatsapp` stops and disables the proxy.
+
+Default TCP ports (a different free port may be selected):
+
+| Port | Purpose |
+| --- | --- |
+| 443 | Existing Telegram proxy |
+| 9444 | WhatsApp chat (container port 443) |
+| 587 | WhatsApp media (container port 587) |
+| 8199 | WhatsApp metrics, loopback only; do not forward this port |
+
+Open or forward the WhatsApp chat and media TCP ports in the provider's firewall.
+For a shared-IP server, set the provider's assigned public ports using
+`--public-whatsapp-chat-port` and `--public-whatsapp-media-port`.
+If local ports need changing, use `--whatsapp-chat-port`, `--whatsapp-media-port`,
+and `--whatsapp-metrics-port`. The panel rejects collisions with its other TCP ports.
+Docker publishes the two client ports; use provider firewall rules or Docker-compatible
+firewall rules to limit exposure if desired. Do not publish the metrics port.
+
+Open **WhatsApp** in the panel for the public host, chat and media ports,
+copy buttons, service status and controls. The **Server** page includes the
+service logs. On either iPhone or Android, open WhatsApp's Settings > Storage
+and data > Proxy, set up a proxy with those values and save it.
+
 ## Commands on the server
 
 ```bash
@@ -74,7 +144,7 @@ vpn-panel restore FILE     # load them, also on a new server
 Remove everything but keep settings and keys (add `--purge` to delete those too):
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/bataineh077/vpn-panel/main/install.sh | sudo bash -s -- --uninstall
+sudo ./install.sh --uninstall
 ```
 
 ## An existing AmneziaWG server

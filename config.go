@@ -57,6 +57,15 @@ type ProxyConfig struct {
 	Secret     string `json:"secret"`
 }
 
+type WhatsAppConfig struct {
+	Installed       bool `json:"installed"`
+	ChatPort        int  `json:"chat_port"`
+	MediaPort       int  `json:"media_port"`
+	PublicChatPort  int  `json:"public_chat_port"`
+	PublicMediaPort int  `json:"public_media_port"`
+	MetricsPort     int  `json:"metrics_port"`
+}
+
 type AdGuardConfig struct {
 	Installed bool   `json:"installed"`
 	Password  string `json:"password"` // random, only used by the panel itself
@@ -87,13 +96,14 @@ type User struct {
 }
 
 type Config struct {
-	Version    int           `json:"version"`
-	PublicHost string        `json:"public_host"`
-	VPN        VPNConfig     `json:"vpn"`
-	Proxy      ProxyConfig   `json:"proxy"`
-	AdGuard    AdGuardConfig `json:"adguard"`
-	Panel      PanelConfig   `json:"panel"`
-	Users      []*User       `json:"users"`
+	Version    int            `json:"version"`
+	PublicHost string         `json:"public_host"`
+	VPN        VPNConfig      `json:"vpn"`
+	Proxy      ProxyConfig    `json:"proxy"`
+	WhatsApp   WhatsAppConfig `json:"whatsapp"`
+	AdGuard    AdGuardConfig  `json:"adguard"`
+	Panel      PanelConfig    `json:"panel"`
+	Users      []*User        `json:"users"`
 }
 
 func configPath() string { return filepath.Join(confDir, "config.json") }
@@ -130,6 +140,9 @@ func (c *Config) validate() error {
 	}
 	if !validHost(c.PublicHost) {
 		return errors.New("public_host must be an IP address or host name")
+	}
+	if err := validateWhatsApp(c); err != nil {
+		return err
 	}
 	for _, kv := range c.VPN.Params {
 		if !isAWGParam(kv.K) || strings.ContainsAny(kv.V, "\r\n") {

@@ -54,8 +54,16 @@ metric-prefix = "mtg"
 }
 
 func proxyLink(c *Config) string {
+	return "https://t.me/proxy?" + proxyQuery(c)
+}
+
+func proxyAndroidLink(c *Config) string {
+	return "tg://proxy?" + proxyQuery(c)
+}
+
+func proxyQuery(c *Config) string {
 	q := url.Values{"server": {c.PublicHost}, "port": {strconv.Itoa(c.Proxy.PublicPort)}, "secret": {c.Proxy.Secret}}
-	return "https://t.me/proxy?" + q.Encode()
+	return q.Encode()
 }
 
 var (

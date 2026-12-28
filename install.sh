@@ -38,6 +38,13 @@ Options (add them after "bash -s --"):
   --proxy-domain SITE      site the proxy pretends to be (default www.cloudflare.com)
   --no-proxy               leave out the Telegram proxy
   --no-adguard             leave out AdGuard Home
+  --with-whatsapp          install the official WhatsApp proxy (requires Docker)
+  --no-whatsapp            disable WhatsApp proxy
+  --whatsapp-chat-port PORT         local TCP chat port (default 9444)
+  --whatsapp-media-port PORT        local TCP media port (default 587)
+  --whatsapp-metrics-port PORT      loopback metrics port (default 8199)
+  --public-whatsapp-chat-port PORT  forwarded public chat port
+  --public-whatsapp-media-port PORT forwarded public media port
   --import-client FILE     client config of a user of the VPN that is already here
   --import-client-name NAME
   --version TAG            install this release instead of the newest
@@ -79,7 +86,7 @@ failed() {
 	trap - ERR
 	if [ "$STAGE" = takeover ]; then
 		warn "the installation failed, putting the previous VPN and proxy back"
-		systemctl stop vpn-panel vpn-panel-adguard mtg awg-quick@awg0 2>/dev/null || true
+		systemctl stop vpn-panel vpn-panel-adguard vpn-panel-whatsapp mtg awg-quick@awg0 2>/dev/null || true
 		rm -rf "$CONF" "$MTG_DIR"
 		cp -a "$BACKUP/awg0.conf" "$AWG_CONF" 2>/dev/null || true
 		if [ -f "$BACKUP/mtg.service" ]; then cp -a "$BACKUP/mtg.service" /etc/systemd/system/mtg.service; fi
@@ -94,9 +101,9 @@ failed() {
 
 uninstall() {
 	say "Removing"
-	systemctl disable --now vpn-panel vpn-panel-adguard mtg awg-quick@awg0 2>/dev/null || true
+	systemctl disable --now vpn-panel vpn-panel-adguard vpn-panel-whatsapp mtg awg-quick@awg0 2>/dev/null || true
 	[ ! -x /usr/local/bin/vpn-panel ] || /usr/local/bin/vpn-panel hook-down || true
-	rm -f /etc/systemd/system/{vpn-panel,vpn-panel-adguard,mtg,awg-quick@}.service
+	rm -f /etc/systemd/system/{vpn-panel,vpn-panel-adguard,vpn-panel-whatsapp,mtg,awg-quick@}.service
 	rm -f /usr/local/bin/{vpn-panel,mtg,awg,awg-quick,amneziawg-go} /etc/sysctl.d/99-vpn-panel.conf
 	rm -rf /opt/vpn-panel
 	systemctl daemon-reload
@@ -114,9 +121,11 @@ uninstall() {
 main() {
 	local args=() version='' package='' proxy=yes adguard=yes remove=no purge=no import_client='' import_name=''
 	local vpn_port='' proxy_port='' panel_port=''
+	local whatsapp=no wa_chat='' wa_media='' wa_metrics=''
+	[ ! -f /etc/systemd/system/vpn-panel-whatsapp.service ] || whatsapp=yes
 	while [ $# -gt 0 ]; do
 		case $1 in
-		--host | --public-vpn-port | --public-proxy-port | --public-panel-port | --proxy-domain) args+=("$1" "${2:?value missing for $1}"); shift ;;
+		--host | --public-vpn-port | --public-proxy-port | --public-panel-port | --proxy-domain | --public-whatsapp-chat-port | --public-whatsapp-media-port) args+=("$1" "${2:?value missing for $1}"); shift ;;
 		--vpn-port) vpn_port=${2:?}; shift ;;
 		--proxy-port) proxy_port=${2:?}; shift ;;
 		--panel-port) panel_port=${2:?}; shift ;;
@@ -126,6 +135,11 @@ main() {
 		--package) package=${2:?}; shift ;;
 		--no-proxy) proxy=no ;;
 		--no-adguard) adguard=no ;;
+		--with-whatsapp) whatsapp=yes ;;
+		--no-whatsapp) whatsapp=no ;;
+		--whatsapp-chat-port) wa_chat=${2:?}; shift ;;
+		--whatsapp-media-port) wa_media=${2:?}; shift ;;
+		--whatsapp-metrics-port) wa_metrics=${2:?}; shift ;;
 		--uninstall) remove=yes ;;
 		--purge) purge=yes ;;
 		-h | --help) usage; exit ;;
@@ -176,6 +190,33 @@ main() {
 	fi
 	tar -C "$WORK" -xzf "$WORK/$pkg"
 	local src="$WORK/vpn-panel" sum
+	if [ "$whatsapp" = yes ]; then
+		[ -f "$src/vpn-panel-whatsapp.service" ] || die "this package does not include WhatsApp support; build the updated source first"
+		if [ ! -f /etc/systemd/system/vpn-panel-whatsapp.service ]; then
+			# Pick/check ports before starting a new container. Existing installations retain their ports.
+			[ -n "$wa_chat" ] || wa_chat=$(free_port t 9444 9445 9446)
+			[ -n "$wa_media" ] || wa_media=$(free_port t 587 7777 7787)
+			[ -n "$wa_metrics" ] || wa_metrics=$(free_port t 8199 8200 8201)
+			for c in "$wa_chat" "$wa_media" "$wa_metrics"; do
+				[[ $c =~ ^[0-9]+$ ]] && [ "$c" -ge 1 ] && [ "$c" -le 65535 ] || die "invalid WhatsApp port: $c"
+				port_used t "$c" && die "WhatsApp port $c is already in use"
+			done
+		fi
+		if ! command -v docker >/dev/null; then
+			say "Installing Docker for WhatsApp"
+			export DEBIAN_FRONTEND=noninteractive
+			apt-get -qq -o DPkg::Lock::Timeout=180 update
+			apt-get -qq -y -o DPkg::Lock::Timeout=180 install --no-install-recommends docker.io >/dev/null
+		fi
+		systemctl enable --now docker.service
+		docker pull facebook/whatsapp_proxy:latest
+		args+=(--with-whatsapp)
+		[ -z "$wa_chat" ] || args+=(--whatsapp-chat-port "$wa_chat")
+		[ -z "$wa_media" ] || args+=(--whatsapp-media-port "$wa_media")
+		[ -z "$wa_metrics" ] || args+=(--whatsapp-metrics-port "$wa_metrics")
+	else
+		[ ! -f "$src/vpn-panel-whatsapp.service" ] || args+=(--no-whatsapp)
+	fi
 	if [ "$proxy" = yes ]; then
 		fetch "https://github.com/9seconds/mtg/releases/download/v$MTG_VERSION/mtg-$MTG_VERSION-linux-$arch.tar.gz" "$WORK/mtg.tgz"
 		sum=MTG_SHA_$arch
@@ -232,6 +273,12 @@ main() {
 	for c in amneziawg-go awg awg-quick; do if put "$src/$c" "/usr/local/bin/$c" 755; then vpn_new=yes; fi; done
 	put "$src/awg-quick@.service" /etc/systemd/system/awg-quick@.service 644 || true
 	put "$src/vpn-panel.service" /etc/systemd/system/vpn-panel.service 644 || true
+	if [ "$whatsapp" = yes ]; then
+		put "$src/vpn-panel-whatsapp.service" /etc/systemd/system/vpn-panel-whatsapp.service 644 || true
+	else
+		systemctl disable -q --now vpn-panel-whatsapp 2>/dev/null || true
+		rm -f /etc/systemd/system/vpn-panel-whatsapp.service
+	fi
 	mkdir -p /opt/vpn-panel
 	rm -rf /opt/vpn-panel/licenses
 	cp -r "$src/licenses" /opt/vpn-panel/
@@ -274,6 +321,10 @@ main() {
 	else
 		systemctl disable -q --now mtg 2>/dev/null || true
 	fi
+	if [ "$whatsapp" = yes ]; then
+		systemctl enable -q vpn-panel-whatsapp
+		systemctl restart vpn-panel-whatsapp
+	fi
 	systemctl restart vpn-panel
 
 	say "Checking"
@@ -281,11 +332,21 @@ main() {
 	port=$(sed -n 's/^Panel, through the VPN: .*:\([0-9]*\)$/\1/p' <<<"$(vpn-panel info)")
 	[ "$proxy" = no ] || units+=(mtg)
 	[ "$adguard" = no ] || units+=(vpn-panel-adguard)
+	[ "$whatsapp" = no ] || units+=(vpn-panel-whatsapp)
 	for _ in $(seq 20); do
 		if curl -fsk -o /dev/null --max-time 3 "https://127.0.0.1:$port/"; then ok=yes; break; fi
 		sleep 1
 	done
 	awg show awg0 >/dev/null || ok=no
+	if [ "$whatsapp" = yes ]; then
+		local metrics_host wa_ok=no
+		metrics_host=$(sed -n 's/^WA_METRICS=//p' "$CONF/whatsapp.env")
+		for _ in $(seq 20); do
+			if curl -fs -o /dev/null --max-time 2 "http://127.0.0.1:$metrics_host/metrics"; then wa_ok=yes; break; fi
+			sleep 1
+		done
+		[ "$wa_ok" = yes ] || { warn "WhatsApp metrics endpoint did not respond"; ok=no; }
+	fi
 	for unit in "${units[@]}"; do
 		if ! systemctl is-active -q "$unit"; then
 			ok=no

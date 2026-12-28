@@ -98,6 +98,7 @@ func (a *App) routes() http.Handler {
 	private("GET /api/proxy", a.apiProxy)
 	private("GET /api/proxy/qr", a.apiProxyQR)
 	private("POST /api/proxy/secret", a.apiProxySecret)
+	private("GET /api/whatsapp", a.apiWhatsApp)
 	private("GET /api/adguard", a.apiAdGuard)
 	private("POST /api/adguard/protection", a.apiAdGuardProtection)
 	private("POST /api/adguard/rule", a.apiAdGuardRule)
@@ -529,7 +530,7 @@ func (a *App) apiProxy(w http.ResponseWriter, r *http.Request) (any, error) {
 		days[i] = g.Days[now.AddDate(0, 0, i-29).Format("2006-01-02")]
 	}
 	return map[string]any{
-		"link": proxyLink(c), "server": c.PublicHost, "port": c.Proxy.PublicPort, "secret": c.Proxy.Secret, "domain": c.Proxy.Domain,
+		"link": proxyLink(c), "android_link": proxyAndroidLink(c), "server": c.PublicHost, "port": c.Proxy.PublicPort, "secret": c.Proxy.Secret, "domain": c.Proxy.Domain,
 		"running": a.proxyNow.OK, "connections": a.proxyNow.Connections,
 		"down_bps": g.downBps, "up_bps": g.upBps, "total_down": g.TotalDown, "total_up": g.TotalUp,
 		"month_down": g.MonthDown, "month_up": g.MonthUp, "days": days,
