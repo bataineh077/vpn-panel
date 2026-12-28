@@ -7,14 +7,14 @@ BACKUP=
 
 main() {
 	local repo=bataineh077/vpn-panel branch=feature/vpn-user-archive-adblock-fix
-	local arch go_sha go_version=1.27.5
+	local arch go_sha go_version go_bin archive minimum installed_version
 	[ "$(id -u)" = 0 ] || { echo "Run this updater as root (sudo bash)." >&2; exit 1; }
 	[ -f /etc/vpn-panel/config.json ] && [ -x /usr/local/bin/vpn-panel ] || {
 		echo "This updater requires an existing VPN panel installation." >&2; exit 1;
 	}
 	case "$(uname -m)" in
-		x86_64) arch=amd64; go_sha=174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91 ;;
-		aarch64) arch=arm64; go_sha=6646f0fca41f88090aef3ebbfc2b93a80b33c329f16f8a140302809eea0ebbdb ;;
+		x86_64) arch=amd64 ;;
+		aarch64) arch=arm64 ;;
 		*) echo "Unsupported architecture." >&2; exit 1 ;;
 	esac
 	for tool in awg awg-quick amneziawg-go; do
@@ -54,15 +54,69 @@ main() {
 		git clone --depth 1 --single-branch --branch "$branch" "https://github.com/$repo.git" "$work/source"
 	fi
 
-	# Use a checksum-verified temporary compiler, without installing Go globally.
-	printf 'Downloading Go %s (%s)...\n' "$go_version" "$arch"
-	if ! curl -fsSL --retry 3 "https://go.dev/dl/go$go_version.linux-$arch.tar.gz" -o "$work/go.tar.gz"; then
-		echo 'Go download redirect failed; trying the official direct download URL.' >&2
-		curl -fsSL --retry 3 "https://dl.google.com/go/go$go_version.linux-$arch.tar.gz" -o "$work/go.tar.gz"
+	# Respect the compiler requirement in the downloaded project. Reuse a
+	# compatible local compiler, or select a stable release from Go's official
+	# release metadata instead of relying on one hard-coded archive URL.
+	minimum=$(awk '$1 == "go" { print $2; exit }' "$work/source/go.mod")
+	[[ "$minimum" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?$ ]] || { echo 'Invalid Go version in go.mod.' >&2; return 1; }
+	go_bin=''
+	if command -v go >/dev/null; then
+		installed_version=$(GOTOOLCHAIN=local go version | awk '{ print $3 }' | sed 's/^go//' || true)
+		if [[ "$installed_version" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?$ ]] &&
+			printf '%s\n%s\n' "$minimum" "$installed_version" | sort -V -C; then
+			go_bin=$(command -v go)
+			printf 'Using installed Go %s...\n' "$installed_version"
+		fi
 	fi
-	printf '%s  %s\n' "$go_sha" "$work/go.tar.gz" | sha256sum -c -
-	tar -xzf "$work/go.tar.gz" -C "$work/toolchain"
-	rm "$work/go.tar.gz"
+	if [ -z "$go_bin" ]; then
+		printf 'Finding available stable Go releases (requires Go %s or newer)...\n' "$minimum"
+		curl -fsSL --retry 2 'https://go.dev/dl/?mode=json&include=all' -o "$work/go-releases.json"
+		python3 - "$work/go-releases.json" "$minimum" "$arch" > "$work/go-candidates.txt" <<'PY'
+import json, re, sys
+
+path, minimum, arch = sys.argv[1:]
+def version(value):
+    match = re.fullmatch(r'(?:go)?(\d+)\.(\d+)(?:\.(\d+))?', value)
+    return tuple(int(n or 0) for n in match.groups()) if match else None
+
+with open(path, encoding='utf-8') as f:
+    releases = json.load(f)
+required = version(minimum)
+candidates = []
+for release in releases:
+    name = release.get('version', '')
+    number = version(name)
+    if not release.get('stable') or number is None or number < required:
+        continue
+    expected = f'{name}.linux-{arch}.tar.gz'
+    for item in release.get('files', []):
+        sha = item.get('sha256', '')
+        if (item.get('os') == 'linux' and item.get('arch') == arch
+                and item.get('kind') == 'archive' and item.get('filename') == expected
+                and re.fullmatch(r'[0-9a-f]{64}', sha)):
+            candidates.append((number, name, expected, sha))
+            break
+if not candidates:
+    print(f'No stable Go release matching Go {minimum} or newer is listed for linux/{arch}.', file=sys.stderr)
+    sys.exit(1)
+for _, name, filename, sha in sorted(candidates, reverse=True)[:8]:
+    print(name, filename, sha)
+PY
+		while read -r go_version archive go_sha; do
+			printf 'Downloading %s (%s)...\n' "$go_version" "$arch"
+			if ! curl -fsSL --retry 2 "https://go.dev/dl/$archive" -o "$work/go.tar.gz" &&
+				! curl -fsSL --retry 2 "https://dl.google.com/go/$archive" -o "$work/go.tar.gz"; then
+				echo "Download failed for $go_version; trying another compatible release." >&2
+				continue
+			fi
+			printf '%s  %s\n' "$go_sha" "$work/go.tar.gz" | sha256sum -c -
+			tar -xzf "$work/go.tar.gz" -C "$work/toolchain"
+			rm "$work/go.tar.gz"
+			go_bin="$work/toolchain/go/bin/go"
+			break
+		done < "$work/go-candidates.txt"
+		[ -n "$go_bin" ] || { echo 'All listed compatible Go archive downloads failed. No update was installed.' >&2; return 1; }
+	fi
 	export GOCACHE="$work/gocache" GOMODCACHE="$work/gomodcache"
 	export GOTOOLCHAIN=local CGO_ENABLED=0 GOMAXPROCS=1 GOOS=linux GOARCH="$arch"
 	local out="$work/package/vpn-panel"
@@ -70,8 +124,8 @@ main() {
 	(
 		cd "$work/source"
 		printf 'Testing VPN panel source...\n'
-		"$work/toolchain/go/bin/go" test -p=1 ./...
-		"$work/toolchain/go/bin/go" build -p=1 -trimpath -ldflags "-s -w -X main.version=vpn-user-archive-adblock-fix" -o "$out/vpn-panel" .
+		"$go_bin" test -p=1 ./...
+		"$go_bin" build -p=1 -trimpath -ldflags "-s -w -X main.version=vpn-user-archive-adblock-fix" -o "$out/vpn-panel" .
 	)
 	for tool in awg awg-quick amneziawg-go; do
 		install -m 755 "/usr/local/bin/$tool" "$out/$tool"
