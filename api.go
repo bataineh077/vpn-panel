@@ -105,6 +105,9 @@ func (a *App) routes() http.Handler {
 	private("POST /api/adguard/services", a.apiAdGuardServices)
 	private("POST /api/services/{id}/{action}", a.apiServiceAction)
 	private("GET /api/services/{id}/logs", a.apiServiceLogs)
+	private("GET /api/update", a.apiUpdate)
+	private("POST /api/update", a.apiUpdateStart)
+	private("POST /api/update/check", a.apiUpdateCheck)
 	private("GET /api/settings", a.apiSettings)
 	private("PUT /api/settings", a.apiSettingsSave)
 	private("POST /api/password", a.apiPassword)
@@ -448,6 +451,7 @@ func (a *App) apiUserDelete(w http.ResponseWriter, r *http.Request) (any, error)
 		}
 		name = u.Name
 		u.DeletedAt, u.Enabled = time.Now().Unix(), false
+		u.PrivateKey, u.PresharedKey = "", "" // of no use any more, only a risk
 		return nil
 	})
 	if err != nil {
@@ -818,12 +822,14 @@ type settings struct {
 	PanelPublicPort int    `json:"panel_public_port"`
 	ForceDNS        bool   `json:"force_dns"`
 	Isolate         bool   `json:"isolate"`
+	WAChatPort      int    `json:"wa_chat_public_port,omitempty"`
+	WAMediaPort     int    `json:"wa_media_public_port,omitempty"`
 }
 
 func (a *App) apiSettings(w http.ResponseWriter, r *http.Request) (any, error) {
 	c := a.snapshot()
 	return map[string]any{
-		"settings":   settings{c.PublicHost, c.VPN.PublicPort, c.Proxy.PublicPort, c.Panel.PublicPort, c.VPN.ForceDNS, c.VPN.Isolate},
+		"settings":   settings{c.PublicHost, c.VPN.PublicPort, c.Proxy.PublicPort, c.Panel.PublicPort, c.VPN.ForceDNS, c.VPN.Isolate, c.WhatsApp.PublicChatPort, c.WhatsApp.PublicMediaPort},
 		"vpn_port":   c.VPN.Port,
 		"proxy_port": c.Proxy.Port,
 		"panel_port": c.Panel.Port,
@@ -831,6 +837,9 @@ func (a *App) apiSettings(w http.ResponseWriter, r *http.Request) (any, error) {
 		"username":   c.Panel.Username,
 		"proxy":      c.Proxy.Installed,
 		"adguard":    c.AdGuard.Installed,
+		"whatsapp":   c.WhatsApp.Installed,
+		"wa_chat":    c.WhatsApp.ChatPort,
+		"wa_media":   c.WhatsApp.MediaPort,
 		"version":    version,
 	}, nil
 }
@@ -851,6 +860,9 @@ func (a *App) apiSettingsSave(w http.ResponseWriter, r *http.Request) (any, erro
 		c.PublicHost, c.VPN.PublicPort, c.Panel.PublicPort = in.PublicHost, in.VPNPublicPort, in.PanelPublicPort
 		if c.Proxy.Installed {
 			c.Proxy.PublicPort = in.ProxyPublicPort
+		}
+		if c.WhatsApp.Installed && in.WAChatPort != 0 && in.WAMediaPort != 0 {
+			c.WhatsApp.PublicChatPort, c.WhatsApp.PublicMediaPort = in.WAChatPort, in.WAMediaPort
 		}
 		c.VPN.ForceDNS, c.VPN.Isolate = in.ForceDNS, in.Isolate
 		return nil

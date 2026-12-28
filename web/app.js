@@ -274,18 +274,71 @@ function route() {
 }
 addEventListener("hashchange", route);
 
+// ---- updates ----
+function confirmUpdate(u) {
+  const d = dialog("Update to " + u.available + "?",
+    h("p", {}, "Users, keys and settings are kept. It takes about a minute. The panel restarts, so you sign in again afterwards. The VPN and the proxies may drop for a few seconds."),
+    h("p", {}, h("a", { href: u.notes, target: "_blank", rel: "noreferrer" }, "What is new")),
+    h("div", { class: "row end" }, h("button", { type: "button", onclick: () => d.close() }, "Cancel"),
+      h("button", { type: "button", class: "primary", onclick: act(async () => { await api("POST", "update", { version: u.available }); d.close(); followUpdate(u.available); }) }, "Update now")));
+}
+
+// followUpdate waits until the panel is back. The restart ends the session,
+// so "please sign in" means that the new version is answering.
+async function followUpdate(tag) {
+  stopPage();
+  const text = h("p", { role: "status" }, "Downloading and installing. Keep this page open.");
+  const d = dialog("Updating to " + tag, text, h("div", { class: "progress", "aria-hidden": "true" }, h("i")));
+  d.addEventListener("cancel", (e) => e.preventDefault());
+  for (const end = Date.now() + 16 * 60000; Date.now() < end;) {
+    await new Promise((ok) => setTimeout(ok, 2000));
+    let r, u;
+    try { r = await fetch("/api/update"); u = await r.json(); } catch { text.textContent = "The panel is restarting."; continue; }
+    if (r.status === 401 || u.last?.state === "done") return location.reload();
+    if (u.last?.state === "failed") { d.remove(); route(); return updateFailed(u.last); }
+  }
+  text.textContent = "This takes longer than expected. Reload the page to see how it went.";
+}
+function updateFailed(x) {
+  dialog("The update to " + x.to + " did not work", h("p", {}, "The panel still runs the version it had before."), x.log && h("pre", { tabindex: 0 }, x.log), closeRow()).classList.add("wide");
+}
+const updateButton = (u) => h("button", { class: "primary", onclick: () => confirmUpdate(u) }, "Update to " + u.available);
+
+function updateCard() {
+  const box = h("section", { class: "card stack" }, h("h2", {}, "Updates")), body = h("div", { class: "stack" });
+  const mine = turn;
+  box.append(body);
+  const draw = (u) => {
+    if (mine !== turn) return;
+    const x = u.last, running = x?.state === "running";
+    body.replaceChildren(
+      h("div", {}, running ? dot("warn", "Updating to " + x.to) : u.available ? dot("warn", u.available + " is available") : u.latest ? dot("good", "This is the newest version") : dot("", "Not checked yet")),
+      h("p", { class: "muted small" }, ["Installed: " + u.current, u.checked_at && "checked " + ago(u.checked_at)].filter(Boolean).join(", ")),
+      u.error ? h("p", { class: "err" }, sentence(u.error)) : "",
+      h("div", { class: "row" }, !running && u.available && updateButton(u), h("button", { onclick: act(async () => { const n = await api("POST", "update/check"); draw(n); if (!n.error && !n.available) toast("No newer version"); }) }, "Check for updates")),
+      x && !running ? h("div", { class: "row small muted" }, `Last update: ${x.to}, ${dateTime(x.finished || x.started)}, ${x.state === "done" ? "worked" : "did not work"}`, x.state === "failed" && h("button", { onclick: () => updateFailed(x) }, "Details")) : "");
+  };
+  api("GET", "update").then(draw, fail);
+  return box;
+}
+
 // ---- overview ----
 let hours = 24;
 function pageOverview(main) {
-  const tiles = h("div", { class: "tiles" }), machine = h("div", { class: "tiles" }), services = h("div"), charts = h("div", { class: "grid2" }), warn = h("div", { hidden: true });
+  const tiles = h("div", { class: "tiles" }), machine = h("div", { class: "tiles" }), services = h("div"), charts = h("div", { class: "grid2" }), warn = h("div", { hidden: true }), news = h("div", { class: "note row between", hidden: true });
   const ranges = [[1, "1 hour"], [24, "24 hours"], [168, "7 days"], [720, "30 days"]];
   const seg = h("div", { class: "seg", role: "group", "aria-label": "Time range" }, ranges.map(([n, t]) => h("button", { "aria-pressed": String(n === hours), onclick: (e) => {
     hours = n;
     seg.querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", String(b === e.currentTarget)));
     drawCharts();
   } }, t)));
-  main.append(h("div", { class: "head" }, h("h1", {}, "Overview")), h("div", { class: "stack" }, warn, tiles, machine, h("div", { class: "row" }, seg), charts, h("section", { class: "card" }, h("h2", {}, "Services"), services)));
+  main.append(h("div", { class: "head" }, h("h1", {}, "Overview")), h("div", { class: "stack" }, news, warn, tiles, machine, h("div", { class: "row" }, seg), charts, h("section", { class: "card" }, h("h2", {}, "Services"), services)));
   const mine = turn;
+  api("GET", "update").then((u) => {
+    if (mine !== turn || !u.available || u.last?.state === "running") return;
+    news.append(h("span", {}, h("b", {}, "Update available: "), u.available), updateButton(u));
+    news.hidden = false;
+  }, () => {});
   let hasProxy = false;
   async function drawCharts() {
     try {
@@ -341,14 +394,14 @@ function pageUsers(main) {
   const empty = h("div", { class: "empty", hidden: true });
   let list = [], archived = [], showDeleted = false;
   const add = h("button", { class: "primary", onclick: () => editUser(null, reload) }, "Add user");
-  const deleted = h("button", { "aria-pressed": "false", onclick: () => { showDeleted = !showDeleted; draw(); } }, "Show deleted users");
+  const deleted = h("button", { "aria-pressed": "false", onclick: act(async () => { if (!showDeleted) archived = await api("GET", "users?deleted=true"); showDeleted = !showDeleted; draw(); }) }, "Show deleted users");
   main.append(h("div", { class: "head" }, h("h1", {}, "VPN users"), h("div", { class: "row" }, deleted, add)),
     h("section", { class: "card" }, h("div", { class: "card-head" }, search, h("div", {}, sort)),
       h("div", { class: "scroll" }, h("table", { class: "cards" }, h("thead", {}, h("tr", {}, ["Name", "Status", "Speed now", "Data used", ""].map((t) => h("th", {}, t)))), body), empty)));
   function draw() {
     const q = search.value.trim().toLowerCase();
     const current = showDeleted ? archived : list;
-    deleted.textContent = showDeleted ? "Show VPN users" : `Show deleted users (${archived.length})`;
+    deleted.textContent = showDeleted ? "Show VPN users" : "Show deleted users";
     deleted.setAttribute("aria-pressed", String(showDeleted));
     add.hidden = showDeleted;
     const shown = current.filter((u) => (u.name + " " + u.note + " " + u.ip).toLowerCase().includes(q));
@@ -372,7 +425,7 @@ function pageUsers(main) {
     empty.hidden = shown.length > 0;
     empty.textContent = current.length ? "No user matches your search." : showDeleted ? "No deleted users." : "No users yet. Add one for every phone or computer.";
   }
-  const reload = every(() => Promise.all([api("GET", "users"), api("GET", "users?deleted=true")]), ([active, removed]) => { list = active; archived = removed; draw(); });
+  const reload = every(() => api("GET", "users"), (d) => { list = d; draw(); });
 }
 
 const GB = 1e9;
@@ -504,7 +557,9 @@ async function pageWhatsApp(main) {
   if (mine !== turn) return;
   if (!p.installed) {
     content.append(h("section", { class: "card stack" }, h("h2", {}, "WhatsApp proxy is not installed"),
-      h("p", {}, "Build this version of VPN panel and run the installer with --with-whatsapp. See the README for setup and ports.")));
+      h("p", {}, "It runs in Docker and needs about 150 MB of memory. To add it, run this on the server:"),
+      h("pre", {}, "curl -fsSL https://raw.githubusercontent.com/bataineh077/vpn-panel/main/install.sh | sudo bash -s -- --with-whatsapp"),
+      h("p", { class: "muted" }, "It uses two more TCP ports. If your provider forwards ports, add both there and enter the public numbers under Settings.")));
     return;
   }
   const status = h("div", { class: "tiles" });
@@ -512,7 +567,7 @@ async function pageWhatsApp(main) {
   const controls = h("div", { class: "row" });
   const update = (x) => {
     status.replaceChildren(tile("Service", x.state === "active" ? "Running" : x.state === "activating" ? "Starting" : x.state === "failed" ? "Failed" : x.state === "inactive" ? "Stopped" : "Unknown"),
-      tile("Proxy sessions", x.connections == null ? "Unavailable" : count(x.connections), "Current HAProxy sessions"));
+      tile("Proxy sessions", x.connections == null ? "Unavailable" : count(x.connections), "right now"));
     const running = x.state === "active" || x.state === "activating";
     const action = (name) => act(async () => {
       await api("POST", "services/whatsapp/" + name);
@@ -586,6 +641,7 @@ function pageServer(main) {
   const facts = h("dl", { class: "facts" }), list = h("tbody"), events = h("div");
   main.append(h("div", { class: "head" }, h("h1", {}, "Server")), h("div", { class: "stack" },
     h("section", { class: "card" }, h("h2", {}, "Services"), h("div", { class: "scroll" }, h("table", { class: "cards" }, h("thead", {}, h("tr", {}, ["Service", "Status", "Memory", ""].map((t) => h("th", {}, t)))), list))),
+    updateCard(),
     h("section", { class: "card stack" }, h("h2", {}, "This server"), facts),
     h("section", { class: "card" }, h("h2", {}, "Activity"), events)));
   const doIt = (x, action, text) => act(async () => { await api("POST", `services/${x.id}/${action}`); toast(x.name + " " + text); setTimeout(go, 1500); });
@@ -615,7 +671,7 @@ async function pageSettings(main) {
   const v = d.settings;
   const host = h("input", { value: v.public_host, required: true, autocapitalize: "none" });
   const port = (n, min) => h("input", { type: "number", min, max: 65535, value: n, required: true });
-  const vpn = port(v.vpn_public_port, 1), px = port(v.proxy_public_port || 443, 1), pn = port(v.panel_public_port, 0);
+  const vpn = port(v.vpn_public_port, 1), px = port(v.proxy_public_port || 443, 1), pn = port(v.panel_public_port, 0), wc = port(v.wa_chat_public_port || 9444, 1), wm = port(v.wa_media_public_port || 587, 1);
   const force = toggle("Send all DNS lookups to AdGuard Home", "Redirects ordinary DNS and rejects DNS-over-TLS/QUIC while AdGuard is available. Strict Private DNS must be disabled; DNS-over-HTTPS may bypass filtering.", v.force_dns), iso = toggle("Keep VPN users apart", "Devices on the VPN cannot reach each other.", v.isolate);
   const err = h("p", { class: "err", role: "alert" });
   const save = h("button", { class: "primary" }, "Save");
@@ -625,7 +681,7 @@ async function pageSettings(main) {
     h("form", { class: "card form", onsubmit: async (e) => {
       e.preventDefault(); save.disabled = true; err.textContent = "";
       try {
-        await api("PUT", "settings", { public_host: host.value.trim(), vpn_public_port: +vpn.value, proxy_public_port: +px.value, panel_public_port: +pn.value, force_dns: force.querySelector("input").checked, isolate: iso.querySelector("input").checked });
+        await api("PUT", "settings", { public_host: host.value.trim(), vpn_public_port: +vpn.value, proxy_public_port: +px.value, panel_public_port: +pn.value, force_dns: force.querySelector("input").checked, isolate: iso.querySelector("input").checked, ...(d.whatsapp && { wa_chat_public_port: +wc.value, wa_media_public_port: +wm.value }) });
         toast("Saved");
       } catch (x) { if (!(x instanceof SignedOut)) err.textContent = x.message; }
       save.disabled = false;
@@ -633,6 +689,7 @@ async function pageSettings(main) {
       h("p", { class: "muted" }, "These go into QR codes and links. Change the ports only if your provider forwards a different public port to this server. Devices that are already connected need a new QR code after a change."),
       field("Server address", host, "The public IP address or a domain name."),
       h("div", { class: "two" }, field("Public VPN port (UDP)", vpn, "Goes to port " + d.vpn_port + " on this server."), d.proxy && field("Public Telegram proxy port (TCP)", px, "Goes to port " + d.proxy_port + " on this server.")),
+      d.whatsapp && h("div", { class: "two" }, field("Public WhatsApp chat port (TCP)", wc, "Goes to port " + d.wa_chat + " on this server."), field("Public WhatsApp media port (TCP)", wm, "Goes to port " + d.wa_media + " on this server.")),
       field("Public panel port (TCP)", pn, `Goes to port ${d.panel_port} on this server. 0 means it is not open to the internet. Through the VPN, the panel is always at https://${d.gateway}:${d.panel_port}`),
       h("h2", {}, "VPN"), d.adguard && force, iso, err, h("div", {}, save)),
     h("form", { class: "card form", onsubmit: async (e) => {

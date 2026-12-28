@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Installs AmneziaWG, a Telegram proxy, AdGuard Home and a web panel.
 #   curl -fsSL https://raw.githubusercontent.com/bataineh077/vpn-panel/main/install.sh | sudo bash
-# Run it again at any time to update. Users and settings are kept.
+# Run it again at any time to update, or use the button in the panel. Users and
+# settings are kept.
 # shellcheck disable=SC2034  # the checksums are read through ${!sum}
 set -Eeuo pipefail
 
@@ -9,6 +10,7 @@ REPO=bataineh077/vpn-panel
 MTG_VERSION=2.3.0
 MTG_SHA_amd64=11c038ea5eeebd5d49148048975c24f7b0c4fa4c1cf4f15a2410203e2da01812
 MTG_SHA_arm64=86e0fc6f50bfb453b7a6e8b91497c6661a7d64a3f607828e0e42f534d795ac5a
+WA_IMAGE=facebook/whatsapp_proxy:latest
 AGH_VERSION=1.0.3
 AGH_SHA_amd64=a0c599480f511178abec1fe1c05a7a7656a9772611618f1968243bd62ccabd2e
 AGH_SHA_arm64=87ccc0d235f4d6b1746ca173d4df9e6badda0a03ff91c499c4bf6d2df78cee45
@@ -108,6 +110,10 @@ uninstall() {
 	rm -f /usr/local/bin/{vpn-panel,mtg,awg,awg-quick,amneziawg-go} /etc/sysctl.d/99-vpn-panel.conf
 	rm -rf /opt/vpn-panel
 	systemctl daemon-reload
+	if command -v docker >/dev/null && docker image inspect "$WA_IMAGE" >/dev/null 2>&1; then
+		docker rmi "$WA_IMAGE" >/dev/null || true
+		warn "Docker itself is still installed, because other programs may use it"
+	fi
 	if [ "$1" = yes ]; then
 		rm -rf "$CONF" "$MTG_DIR" /var/lib/vpn-panel "$AGH_DIR"
 		rm -f "$AWG_CONF"
@@ -194,7 +200,7 @@ main() {
 	tar -C "$WORK" -xzf "$WORK/$pkg"
 	local src="$WORK/vpn-panel" sum
 	if [ "$whatsapp" = yes ]; then
-		[ -f "$src/vpn-panel-whatsapp.service" ] || die "this package does not include WhatsApp support; build the updated source first"
+		[ -f "$src/vpn-panel-whatsapp.service" ] || die "this version does not include the WhatsApp proxy"
 		if [ ! -f /etc/systemd/system/vpn-panel-whatsapp.service ]; then
 			# Pick/check ports before starting a new container. Existing installations retain their ports.
 			[ -n "$wa_chat" ] || wa_chat=$(free_port t 9444 9445 9446)
@@ -211,13 +217,18 @@ main() {
 			say "Installing Docker for WhatsApp"
 			export DEBIAN_FRONTEND=noninteractive
 			apt-get -qq -o DPkg::Lock::Timeout=180 update
-			apt-get -qq -y -o DPkg::Lock::Timeout=180 install --no-install-recommends docker.io >/dev/null
+			local docker_pkgs=(docker.io)
+			# Since Debian 13 the "docker" command is a package of its own.
+			if apt-cache show docker-cli >/dev/null 2>&1; then docker_pkgs+=(docker-cli); fi
+			apt-get -qq -y -o DPkg::Lock::Timeout=180 install --no-install-recommends "${docker_pkgs[@]}" >/dev/null
+			command -v docker >/dev/null || die "Docker was installed, but the docker command is missing"
 		fi
-		systemctl enable --now docker.service
-		if [ "$reuse" = yes ] && [ -f "$CONF/config.json" ] && docker image inspect facebook/whatsapp_proxy:latest >/dev/null 2>&1; then
+		systemctl enable -q --now docker.service
+		if [ "$reuse" = yes ] && [ -f "$CONF/config.json" ] && docker image inspect "$WA_IMAGE" >/dev/null 2>&1; then
 			say 'Keeping installed WhatsApp proxy image'
 		else
-			docker pull facebook/whatsapp_proxy:latest
+			# Docker Hub limits downloads per address, so the copy that is already here is good enough.
+			docker pull -q "$WA_IMAGE" >/dev/null || docker image inspect "$WA_IMAGE" >/dev/null 2>&1 || die "could not download the WhatsApp proxy"
 		fi
 		args+=(--with-whatsapp)
 		[ -z "$wa_chat" ] || args+=(--whatsapp-chat-port "$wa_chat")

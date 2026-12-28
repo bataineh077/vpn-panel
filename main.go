@@ -25,6 +25,7 @@ const usageText = `vpn-panel %s
   vpn-panel reset-password   make a new panel password
   vpn-panel backup FILE      save all settings, users and keys to a file
   vpn-panel restore FILE     load a backup
+  vpn-panel update [VERSION] install the newest release, or the given one
   vpn-panel version
 
 Used by the installer and the services:
@@ -55,6 +56,8 @@ func main() {
 		err = backup(os.Args[2:])
 	case "restore":
 		err = restore(os.Args[2:])
+	case "update":
+		err = update(os.Args[2:])
 	case "version":
 		fmt.Println(version)
 	default:

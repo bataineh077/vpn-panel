@@ -1,7 +1,7 @@
 name: Build
 on:
   push:
-    branches: [main, feature/vpn-user-archive-adblock-fix]
+    branches: [main]
     tags: ["v*"]
   pull_request:
 permissions:
@@ -19,7 +19,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with: { go-version-file: go.mod }
-      - run: shellcheck install.sh build.sh
+      - run: shellcheck install.sh build.sh update.sh
       - name: Check Go formatting
         run: |
           gofmt -d .
@@ -58,7 +58,8 @@ jobs:
           echo "ads are not blocked"; exit 1
       - name: Update and uninstall
         run: |
-          sudo ./install.sh --package dist/vpn-panel_linux_${{ matrix.arch }}.tar.gz > /tmp/out || { cat /tmp/out; exit 1; }
+          sudo ./install.sh --package dist/vpn-panel_linux_${{ matrix.arch }}.tar.gz --with-whatsapp > /tmp/out || { cat /tmp/out; exit 1; }
+          systemctl is-active vpn-panel-whatsapp vpn-panel mtg vpn-panel-adguard awg-quick@awg0
           sudo ./install.sh --uninstall --purge
           ! ls /etc/vpn-panel /usr/local/bin/vpn-panel /etc/systemd/system/vpn-panel.service 2>/dev/null
           ! sudo iptables-save | grep VPNPANEL

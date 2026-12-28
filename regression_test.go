@@ -43,6 +43,9 @@ func TestSoftDeletedUser(t *testing.T) {
 	if a.cfg.user(id) != nil || a.cfg.Users[0].DeletedAt == 0 || a.cfg.Users[0].Enabled {
 		t.Fatal("deleted record remains active")
 	}
+	if d := a.cfg.Users[0]; d.PrivateKey != "" || d.PresharedKey != "" {
+		t.Fatal("secret keys of a deleted user are kept")
+	}
 	if strings.Contains(renderAWG(a.cfg, a.activeLocked(now), true), key) {
 		t.Fatal("deleted peer remains in server configuration")
 	}

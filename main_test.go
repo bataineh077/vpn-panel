@@ -212,7 +212,7 @@ func TestWhatsAppConfig(t *testing.T) {
 }
 
 func TestWhatsAppSessions(t *testing.T) {
-	p := whatsAppSessions(strings.NewReader("# HELP x\nhaproxy_frontend_current_sessions{proxy=\"chat\"} 3\nhaproxy_frontend_current_sessions{proxy=\"media\"} 2\n"))
+	p := whatsAppSessions(strings.NewReader("# HELP x\nhaproxy_frontend_current_sessions{proxy=\"stats\"} 1\nhaproxy_frontend_current_sessions{proxy=\"chat\"} 3\nhaproxy_frontend_current_sessions{proxy=\"media\"} 2\n"))
 	if p == nil || *p != 5 {
 		t.Fatal("expected five sessions")
 	}

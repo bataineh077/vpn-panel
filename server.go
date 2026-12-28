@@ -147,6 +147,7 @@ func serve() error {
 	}
 	stop, finished := make(chan struct{}), make(chan struct{})
 	go func() { a.loop(stop); close(finished) }()
+	go a.updates.loop(stop)
 	if c.AdGuard.Installed {
 		go func() {
 			for range 12 { // AdGuard Home may still be starting

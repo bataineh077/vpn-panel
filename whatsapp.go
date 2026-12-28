@@ -30,7 +30,7 @@ func validateWhatsApp(c *Config) error {
 		seen := map[int]bool{}
 		for _, p := range ports {
 			if !validPort(p) || seen[p] {
-				return errors.New("WhatsApp ports must be valid and cannot conflict with each other, Telegram or the panel")
+				return bad(errors.New("the WhatsApp ports must be valid and cannot conflict with each other, Telegram or the panel"))
 			}
 			seen[p] = true
 		}
@@ -52,7 +52,8 @@ func whatsAppSessions(r io.Reader) *float64 {
 	s := bufio.NewScanner(io.LimitReader(r, 4<<20))
 	for s.Scan() {
 		line := s.Text()
-		if !strings.HasPrefix(line, "haproxy_frontend_current_sessions{") {
+		// The "stats" frontend is this very request, not somebody using WhatsApp.
+		if !strings.HasPrefix(line, "haproxy_frontend_current_sessions{") || strings.Contains(line, `proxy="stats"`) {
 			continue
 		}
 		i := strings.LastIndexByte(line, ' ')

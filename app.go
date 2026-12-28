@@ -62,12 +62,13 @@ type App struct {
 	metrics *Metrics
 	agh     *adguard
 	auth    *auth
+	updates *updates
 }
 
 func statePath() string { return filepath.Join(dataDir, "usage.json") }
 
 func newApp(c *Config) *App {
-	a := &App{cfg: c, usage: map[string]*Usage{}, proxy: &Usage{}, dnsOK: true, metrics: newMetrics(), auth: newAuth()}
+	a := &App{cfg: c, usage: map[string]*Usage{}, proxy: &Usage{}, dnsOK: true, metrics: newMetrics(), auth: newAuth(), updates: &updates{}}
 	a.agh = &adguard{pass: c.AdGuard.Password}
 	if b, err := os.ReadFile(statePath()); err == nil {
 		var s stateFile

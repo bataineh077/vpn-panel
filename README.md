@@ -22,32 +22,19 @@ At the end you see the address of the panel, the user name and the password. The
 
 Then open **VPN users**, press **Connect** next to "My phone", and scan the QR code with the **AmneziaWG** app ([iPhone](https://apps.apple.com/app/amneziawg/id6478942365), [Android](https://play.google.com/store/apps/details?id=org.amnezia.awg)). The ordinary WireGuard app does not work.
 
-## Update an existing installation (prebuilt panel)
+## Update
 
-The branch updater uses a tested, prebuilt panel package from the dedicated
-`panel-update-20261228-2` GitHub prerelease. A repository maintainer must push
-that tag and wait for the **Build panel update** workflow to succeed and publish
-its two archives and `SHA256SUMS`. This is an explicitly addressed prerelease,
-not a replacement for the upstream latest release.
+When a new version is out, the panel shows **Update available** on the Overview page and under **Server**. Press the button and confirm. It takes about a minute, and then you sign in again. Users, keys and settings are kept.
 
-On an existing server, run:
+If the new version does not start, the previous panel is put back and **Server** shows the reason. The panel never updates by itself.
+
+The panel asks GitHub for the newest version twice a day. It sends nothing about your server or its users.
+
+From the command line, `sudo vpn-panel update` does the same. Versions without the button need this command once:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/bataineh077/vpn-panel/refs/heads/feature/vpn-user-archive-adblock-fix/update.sh | sudo bash
+curl -fsSL https://raw.githubusercontent.com/bataineh077/vpn-panel/main/update.sh | sudo bash
 ```
-
-If already logged in as root, omit `sudo`. The updater:
-
-- Downloads the prebuilt Linux package for the server architecture and verifies its SHA-256 checksum before installation or backup.
-- Reuses the installed AmneziaWG tools and, when present, existing Telegram/AdGuard binaries and the WhatsApp container image. This panel update does not upgrade those separate components.
-- Saves the configuration backup in `/var/backups` and retains existing users, keys, Telegram secret and settings.
-- Installs or enables WhatsApp support, downloading the official container if needed, then restarts the affected services and checks their status.
-- Removes temporary files. No Go compiler, source compilation or Go module downloads are needed on the VPS.
-
-The server still needs outbound network access and free disk space; Docker is
-required if enabling WhatsApp. If the release is unavailable, wait for the
-workflow to complete before retrying. If custom WhatsApp ports are needed,
-append installer options after `sudo bash -s --` as documented below.
 
 ## What the panel does
 
@@ -56,10 +43,10 @@ append installer options after `sudo bash -s --` as documented below.
 | Overview | Who is online, current speed, data used, processor, memory, disk, charts for 1 hour to 30 days |
 | VPN users | Add, pause, or soft-delete users. View deleted users and their saved data. QR code or file for active accounts, data and speed limits, expiry, traffic per day |
 | Telegram | iPhone and Android links, QR code, manual proxy details, connections, traffic, new link if the old one leaked |
-| WhatsApp | Copyable chat and media settings, proxy status, available connection statistics, start/stop/restart |
+| WhatsApp (optional) | Copyable chat and media settings, proxy status, available connection statistics, start/stop/restart |
 | Ad block | Switch blocking on or off, block apps such as TikTok, block or allow sites, full AdGuard Home |
-| Server | Restart services, read logs, activity list with sign-ins and changes |
-| Settings | Public address and ports, DNS, password, backup |
+| Server | Update the panel, restart services, read logs, activity list with sign-ins and changes |
+| Settings | Public address and ports (also for WhatsApp), DNS, password, backup |
 
 Good to know:
 
@@ -73,7 +60,7 @@ Good to know:
 Choose **Delete** next to a user or inside their details. This revokes their peer
 access without erasing their record or last sampled traffic counters. Use **Show deleted users** to open the read-only archive; select **View data** for their
 saved settings, last connection, deletion date, traffic totals and the 30-day
-chart ending at deletion. Names and IP addresses can be assigned to new users;
+chart ending at deletion. Their private keys are erased. Names and IP addresses can be assigned to new users;
 a new account has its own ID and keys. Archived accounts cannot be enabled,
 edited or configured. Deleted users do not count toward the current user total,
 but their previously recorded traffic remains in the overview's historical totals.
@@ -128,21 +115,17 @@ Manual proxy configuration and enter them in Telegram's proxy settings.
 
 ## Optional WhatsApp proxy
 
-This version also supports the official [WhatsApp chat proxy](https://github.com/WhatsApp/proxy)
-for messages and media (not voice or video calls). It runs in a Docker container
-separate from Telegram, with its own systemd service. Build this modified source
-on Linux before installing; the upstream release does not contain these changes.
+The official [WhatsApp proxy](https://github.com/WhatsApp/proxy) carries messages and
+media, not voice or video calls. It runs in Docker and needs about 150 MB of memory
+and 500 MB of disk space, so think twice on a server with 1 GB of memory or less.
+Add it to a new or an existing server:
 
 ```bash
-./build.sh amd64
-sudo ./install.sh --package dist/vpn-panel_linux_amd64.tar.gz --with-whatsapp
+curl -fsSL https://raw.githubusercontent.com/bataineh077/vpn-panel/main/install.sh | sudo bash -s -- --with-whatsapp
 ```
 
-For ARM64, use `arm64` in both commands (the official image must support your architecture).
-The installer installs Docker if needed, pulls Meta's official image and starts the proxy.
-Docker needs extra disk space and RAM; check the available resources on a small VPS first.
-Existing installations are not automatically opted in, and subsequent updates of an
-enabled proxy keep it enabled. `--no-whatsapp` stops and disables the proxy.
+The installer adds Docker if it is missing. Later updates keep the proxy, and
+`--no-whatsapp` turns it off again.
 
 Default TCP ports (a different free port may be selected):
 
@@ -154,8 +137,8 @@ Default TCP ports (a different free port may be selected):
 | 8199 | WhatsApp metrics, loopback only; do not forward this port |
 
 Open or forward the WhatsApp chat and media TCP ports in the provider's firewall.
-For a shared-IP server, set the provider's assigned public ports using
-`--public-whatsapp-chat-port` and `--public-whatsapp-media-port`.
+If your provider assigns other public port numbers, enter them in the panel under
+Settings, or use `--public-whatsapp-chat-port` and `--public-whatsapp-media-port`.
 If local ports need changing, use `--whatsapp-chat-port`, `--whatsapp-media-port`,
 and `--whatsapp-metrics-port`. The panel rejects collisions with its other TCP ports.
 Docker publishes the two client ports; use provider firewall rules or Docker-compatible
@@ -173,12 +156,13 @@ vpn-panel info             # addresses and links
 vpn-panel reset-password   # new panel password
 vpn-panel backup FILE      # save users, keys and settings
 vpn-panel restore FILE     # load them, also on a new server
+vpn-panel update           # install the newest version
 ```
 
 Remove everything but keep settings and keys (add `--purge` to delete those too):
 
 ```bash
-sudo ./install.sh --uninstall
+curl -fsSL https://raw.githubusercontent.com/bataineh077/vpn-panel/main/install.sh | sudo bash -s -- --uninstall
 ```
 
 ## An existing AmneziaWG server
@@ -203,7 +187,7 @@ go test ./...
 sudo ./install.sh --package dist/vpn-panel_linux_amd64.tar.gz
 ```
 
-To publish a release, push a tag such as `v0.2.0`. GitHub builds it, tries a real installation, and publishes it.
+To publish a release, raise `baseRelease` in `update.go` and push a tag such as `v0.2.0`. GitHub builds it, tries a real installation, and publishes it.
 
 ## Licenses
 
