@@ -198,7 +198,9 @@ main() {
 			[ -n "$wa_media" ] || wa_media=$(free_port t 587 7777 7787)
 			[ -n "$wa_metrics" ] || wa_metrics=$(free_port t 8199 8200 8201)
 			for c in "$wa_chat" "$wa_media" "$wa_metrics"; do
-				[[ $c =~ ^[0-9]+$ ]] && [ "$c" -ge 1 ] && [ "$c" -le 65535 ] || die "invalid WhatsApp port: $c"
+				if ! [[ $c =~ ^[0-9]+$ ]] || ! [ "$c" -ge 1 ] || ! [ "$c" -le 65535 ]; then
+					die "invalid WhatsApp port: $c"
+				fi
 				port_used t "$c" && die "WhatsApp port $c is already in use"
 			done
 		fi
