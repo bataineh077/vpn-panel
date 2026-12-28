@@ -1,0 +1,23 @@
+[Unit]
+Description=VPN panel
+Documentation=https://github.com/bataineh077/vpn-panel
+After=network-online.target awg-quick@awg0.service
+Wants=network-online.target
+
+[Service]
+ExecStart=/usr/local/bin/vpn-panel serve
+Restart=always
+RestartSec=3
+UMask=0077
+MemoryMax=200M
+NoNewPrivileges=true
+ProtectSystem=full
+ReadWritePaths=/etc/vpn-panel /etc/amnezia -/etc/vpn-panel-proxy
+ProtectHome=true
+PrivateTmp=true
+ProtectClock=true
+ProtectKernelLogs=true
+RestrictSUIDSGID=true
+
+[Install]
+WantedBy=multi-user.target

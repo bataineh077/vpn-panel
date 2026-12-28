@@ -1,0 +1,25 @@
+[Unit]
+Description=AdGuard Home for VPN users
+Documentation=https://github.com/AdguardTeam/AdGuardHome
+After=awg-quick@awg0.service
+Wants=awg-quick@awg0.service
+StartLimitIntervalSec=0
+
+[Service]
+User=vpn-panel-dns
+WorkingDirectory=/var/lib/vpn-panel-adguard
+ExecStart=/opt/vpn-panel/AdGuardHome -c /var/lib/vpn-panel-adguard/AdGuardHome.yaml -w /var/lib/vpn-panel-adguard --no-check-update
+Restart=always
+RestartSec=3
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+LimitNOFILE=65536
+MemoryMax=400M
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/vpn-panel-adguard
+ProtectHome=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,15 @@
+[Unit]
+Description=AmneziaWG VPN (%i)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+# Keeps the user-space VPN small on servers with little memory.
+Environment=GOMEMLIMIT=200MiB
+ExecStart=/usr/local/bin/awg-quick up %i
+ExecStop=/usr/local/bin/awg-quick down %i
+
+[Install]
+WantedBy=multi-user.target
