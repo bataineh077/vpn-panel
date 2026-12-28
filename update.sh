@@ -40,12 +40,26 @@ main() {
 	trap '[ -z "$WORK" ] || rm -rf -- "$WORK"' EXIT
 	trap 'echo "Update failed. Your configuration backup is at $BACKUP." >&2' ERR
 	mkdir "$work/source" "$work/package" "$work/toolchain"
-	curl -fsSL --retry 3 "https://github.com/$repo/archive/refs/heads/$branch.tar.gz" -o "$work/source.tar.gz"
-	tar -xzf "$work/source.tar.gz" -C "$work/source" --strip-components=1
-	rm "$work/source.tar.gz"
+	printf 'Downloading VPN panel source (%s)...\n' "$branch"
+	if curl -fsSL --retry 3 "https://github.com/$repo/archive/refs/heads/$branch.tar.gz" -o "$work/source.tar.gz" ||
+		curl -fsSL --retry 3 "https://codeload.github.com/$repo/tar.gz/refs/heads/$branch" -o "$work/source.tar.gz"; then
+		tar -xzf "$work/source.tar.gz" -C "$work/source" --strip-components=1
+		rm "$work/source.tar.gz"
+	else
+		echo 'GitHub archive download failed; trying a shallow Git clone.' >&2
+		if ! command -v git >/dev/null; then
+			apt-get -qq update
+			apt-get -qq -y install --no-install-recommends git
+		fi
+		git clone --depth 1 --single-branch --branch "$branch" "https://github.com/$repo.git" "$work/source"
+	fi
 
 	# Use a checksum-verified temporary compiler, without installing Go globally.
-	curl -fsSL --retry 3 "https://go.dev/dl/go$go_version.linux-$arch.tar.gz" -o "$work/go.tar.gz"
+	printf 'Downloading Go %s (%s)...\n' "$go_version" "$arch"
+	if ! curl -fsSL --retry 3 "https://go.dev/dl/go$go_version.linux-$arch.tar.gz" -o "$work/go.tar.gz"; then
+		echo 'Go download redirect failed; trying the official direct download URL.' >&2
+		curl -fsSL --retry 3 "https://dl.google.com/go/go$go_version.linux-$arch.tar.gz" -o "$work/go.tar.gz"
+	fi
 	printf '%s  %s\n' "$go_sha" "$work/go.tar.gz" | sha256sum -c -
 	tar -xzf "$work/go.tar.gz" -C "$work/toolchain"
 	rm "$work/go.tar.gz"
@@ -55,6 +69,7 @@ main() {
 	mkdir -p "$out/licenses"
 	(
 		cd "$work/source"
+		printf 'Testing VPN panel source...\n'
 		"$work/toolchain/go/bin/go" test -p=1 ./...
 		"$work/toolchain/go/bin/go" build -p=1 -trimpath -ldflags "-s -w -X main.version=vpn-user-archive-adblock-fix" -o "$out/vpn-panel" .
 	)

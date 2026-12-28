@@ -33,7 +33,7 @@ curl -fsSL https://raw.githubusercontent.com/bataineh077/vpn-panel/refs/heads/fe
 If already logged in as root, omit `sudo`. The updater automatically:
 
 - Saves a configuration backup in `/var/backups`.
-- Downloads this branch and a checksum-verified temporary Go compiler.
+- Downloads this branch and a checksum-verified temporary Go compiler. If the archive endpoint fails, tries the direct archive endpoint and then a shallow Git clone. Download stages are printed so HTTP errors can be diagnosed.
 - Tests and builds the updated panel, reusing the installed AmneziaWG tools.
 - Updates the existing installation, retaining users, keys, Telegram secret and settings.
 - Installs and enables the official WhatsApp proxy container.
