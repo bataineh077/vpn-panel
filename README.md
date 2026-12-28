@@ -27,7 +27,7 @@ Then open **VPN users**, press **Connect** next to "My phone", and scan the QR c
 Run this one command on an existing VPN panel server:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/bataineh077/vpn-panel/refs/heads/feature/whatsapp-proxy-mobile-links/update.sh | sudo bash
+curl -fsSL https://raw.githubusercontent.com/bataineh077/vpn-panel/refs/heads/feature/vpn-user-archive-adblock-fix/update.sh | sudo bash
 ```
 
 If already logged in as root, omit `sudo`. The updater automatically:
@@ -51,7 +51,7 @@ it downloads the upstream release instead.
 | Page | Features |
 |---|---|
 | Overview | Who is online, current speed, data used, processor, memory, disk, charts for 1 hour to 30 days |
-| VPN users | Add, pause and delete users. QR code or file for each. Data limit, speed limits, last day of access, traffic per day |
+| VPN users | Add, pause, or soft-delete users. View deleted users and their saved data. QR code or file for active accounts, data and speed limits, expiry, traffic per day |
 | Telegram | iPhone and Android links, QR code, manual proxy details, connections, traffic, new link if the old one leaked |
 | WhatsApp | Copyable chat and media settings, proxy status, available connection statistics, start/stop/restart |
 | Ad block | Switch blocking on or off, block apps such as TikTok, block or allow sites, full AdGuard Home |
@@ -64,6 +64,37 @@ Good to know:
 - If the VPN process dies, the panel starts it again.
 - The Telegram proxy has **one shared link**. mtg cannot tell its users apart, so there are no limits per person there.
 - AdGuard Home keeps a log of the site names that VPN users look up for 24 hours. You can turn it off in AdGuard Home under Settings, General settings.
+
+## Deleted VPN users
+
+Choose **Delete** next to a user or inside their details. This revokes their peer
+access without erasing their record or last sampled traffic counters. Use **Show deleted users** to open the read-only archive; select **View data** for their
+saved settings, last connection, deletion date, traffic totals and the 30-day
+chart ending at deletion. Names and IP addresses can be assigned to new users;
+a new account has its own ID and keys. Archived accounts cannot be enabled,
+edited or configured. Deleted users do not count toward the current user total,
+but their previously recorded traffic remains in the overview's historical totals.
+Records permanently removed in earlier releases cannot be recovered by this update.
+
+## Application blocking
+
+Select an app in **Ad block**. Blocking an app turns on AdGuard protection, sets
+its global blocked-app schedule to always active, makes VPN clients with matching IPs inherit
+the global app list and clears the DNS server cache. The panel also enables forced
+DNS; ordinary DNS (TCP/UDP port 53) is redirected to AdGuard, and standard encrypted
+DNS on TCP/UDP port 853 is rejected while AdGuard is healthy. Other selected apps
+remain selected. Selecting an already-blocked app unblocks it.
+
+DNS-based blocking is not an application firewall: encrypted DNS over HTTPS,
+existing connections, direct IP traffic and devices not using the VPN may bypass
+it. Disable strict Private DNS (Android) and any browser/app secure DNS override,
+reconnect the VPN and restart the app to discard cached connections. If AdGuard
+is unavailable, the existing public-DNS fallback temporarily disables enforcement.
+To check a block on the server, query the VPN gateway (shown under Settings) with
+`dig @10.66.66.1 facebook.com` (replace the gateway if different), and confirm that
+AdGuard's query log reports the Facebook service rule. Test on a VPN-connected
+phone, then unblock Facebook and check that it resolves again. A configured block
+is not proof that every device's traffic is blocked.
 
 ## Ports
 

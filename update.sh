@@ -6,7 +6,7 @@ WORK=
 BACKUP=
 
 main() {
-	local repo=bataineh077/vpn-panel branch=feature/whatsapp-proxy-mobile-links
+	local repo=bataineh077/vpn-panel branch=feature/vpn-user-archive-adblock-fix
 	local arch go_sha go_version=1.27.5
 	[ "$(id -u)" = 0 ] || { echo "Run this updater as root (sudo bash)." >&2; exit 1; }
 	[ -f /etc/vpn-panel/config.json ] && [ -x /usr/local/bin/vpn-panel ] || {
@@ -56,7 +56,7 @@ main() {
 	(
 		cd "$work/source"
 		"$work/toolchain/go/bin/go" test -p=1 ./...
-		"$work/toolchain/go/bin/go" build -p=1 -trimpath -ldflags "-s -w -X main.version=whatsapp-mobile-links" -o "$out/vpn-panel" .
+		"$work/toolchain/go/bin/go" build -p=1 -trimpath -ldflags "-s -w -X main.version=vpn-user-archive-adblock-fix" -o "$out/vpn-panel" .
 	)
 	for tool in awg awg-quick amneziawg-go; do
 		install -m 755 "/usr/local/bin/$tool" "$out/$tool"

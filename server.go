@@ -150,7 +150,10 @@ func serve() error {
 	if c.AdGuard.Installed {
 		go func() {
 			for range 12 { // AdGuard Home may still be starting
-				if a.agh.syncNames(a.snapshot()) == nil {
+				a.applyMu.Lock()
+				err := a.agh.syncNames(a.snapshot())
+				a.applyMu.Unlock()
+				if err == nil {
 					return
 				}
 				time.Sleep(5 * time.Second)
