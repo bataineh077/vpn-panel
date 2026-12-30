@@ -1,7 +1,7 @@
 name: Build
 on:
   push:
-    branches: [main, feature/vpn-user-archive-adblock-fix]
+    branches: [main, feature/vpn-user-archive-adblock-fix, feature/home-lan-l2tp]
     tags: ["v*"]
   pull_request:
 permissions:
@@ -20,6 +20,7 @@ jobs:
       - uses: actions/setup-go@v5
         with: { go-version-file: go.mod }
       - run: shellcheck install.sh build.sh
+      - run: python3 -m py_compile deploy/setup-l2tp.py
       - name: Check Go formatting
         run: |
           gofmt -d .

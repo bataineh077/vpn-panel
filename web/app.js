@@ -228,6 +228,7 @@ const pages = {
   users: ["VPN users", ["M9 11a3.500 3.500 0 1 0 0-7 3.500 3.500 0 0 0 0 7z", "M3 20c0-3.300 2.700-5.500 6-5.500s6 2.200 6 5.500", "M16 4.500a3.500 3.500 0 0 1 0 6.200", "M18 15c1.900.8 3 2.600 3 5"], pageUsers],
   proxy: ["Telegram", ["M21 4 3 11l6 2.500L18 7l-6.500 7.500L18 20z"], pageProxy],
   whatsapp: ["WhatsApp", ["M21 11.5a8.5 8.5 0 0 1-12.5 7.5L3 21l2-6.5A8.5 8.5 0 1 1 21 11.5z", "M9 8c.5 4 2.5 6 6 7"], pageWhatsApp],
+  l2tp: ["Home LAN (L2TP)", ["M3 10l9-7 9 7v11H3z", "M9 21v-7h6v7"], pageL2TP],
   adblock: ["Ad block", ["M12 3l8 3v5.500c0 4.800-3.400 8.200-8 9.500-4.600-1.300-8-4.700-8-9.500V6z", "M9 9l6 6", "M15 9l-6 6"], pageAdblock],
   server: ["Server", ["M4 4h16v7H4z", "M4 13h16v7H4z", "M8 7.500h.01", "M8 16.500h.01"], pageServer],
   settings: ["Settings", ["M4 7h9", "M17 7h3", "M15 9.200a2.200 2.200 0 1 0 0-4.400 2.200 2.200 0 0 0 0 4.400z", "M4 17h3", "M11 17h9", "M9 19.200a2.200 2.200 0 1 0 0-4.400 2.200 2.200 0 0 0 0 4.400z"], pageSettings],
@@ -540,6 +541,51 @@ async function pageWhatsApp(main) {
   every(() => api("GET", "whatsapp"), update);
 }
 
+// ---- LAN-only L2TP ----
+async function pageL2TP(main) {
+  main.append(h("div", { class: "head" }, h("h1", {}, "Home LAN (L2TP)")));
+  const mine = turn, content = h("div", { class: "stack" });
+  main.append(content);
+  let p;
+  try { p = await api("GET", "l2tp"); } catch (e) { if (mine === turn) fail(e); return; }
+  if (mine !== turn) return;
+  if (!p.installed) {
+    content.append(h("section", { class: "card stack" }, h("h2", {}, p.invalid ? "Invalid L2TP profile" : "L2TP is not configured"),
+      h("p", {}, "An administrator must provision the restricted L2TP service on this server before it can be controlled here. See the README.")));
+    return;
+  }
+  const status = h("div", { class: "tiles" }), controls = h("div", { class: "row" });
+  const details = [["Connection type", "L2TP VPN client"], ["LNS address", p.host], ["Hostname", p.hostname], ["Handshake interval (s)", "60"], ["PPP user name", p.username], ["Authentication", "CHAP"]];
+  const row = ([label, value]) => h("div", { class: "proxy-field" },
+    field(label, h("input", { value, readonly: true, spellcheck: "false" })),
+    h("button", { onclick: act(() => copy(value)), "aria-label": "Copy " + label }, "Copy"));
+  const secrets = h("div", { class: "stack" });
+  const reveal = () => secrets.replaceChildren(h("button", { onclick: act(async () => {
+    const s = await api("GET", "l2tp/credentials");
+    if (mine !== turn) return;
+    secrets.replaceChildren(row(["Tunnel password", s.tunnel_password]), row(["PPP password", s.password]), h("button", { onclick: reveal }, "Hide passwords"));
+  }) }, "Show passwords"));
+  reveal();
+  const update = (x) => {
+    status.replaceChildren(tile("Service", x.state || "Unknown"), tile("Router tunnel", x.connected ? "Connected" : "Not connected", "PPP link status; LAN reachability not verified"));
+    const running = x.state === "active" || x.state === "activating";
+    const action = (name) => () => confirmBox(name[0].toUpperCase() + name.slice(1) + " L2TP?", name === "stop" ? "This disconnects the home router." : "Use only with a restricted test profile. The router may change its default route; verify home internet before leaving it connected.", name, async () => {
+      await api("POST", "services/l2tp/" + name);
+      if (mine === turn) route();
+    });
+    controls.replaceChildren(h("button", { onclick: action(running ? "restart" : "start") }, running ? "Restart" : "Start"),
+      running && h("button", { class: "danger", onclick: action("stop") }, "Stop"), h("a", { class: "btn", href: "#server" }, "Service logs"));
+  };
+  update(p);
+  content.append(status, h("div", { class: "grid2" },
+    h("section", { class: "card stack" }, h("h2", {}, "Router settings"), details.map(row), secrets),
+    h("section", { class: "card stack" }, h("h2", {}, "Network"),
+      h("dl", { class: "facts" }, [["Home LAN", p.home_lan], ["VPS tunnel IP", p.local_ip], ["Router tunnel IP", p.peer_ip], ["Allowed public source", p.allowed_source]].flatMap(([k, v]) => [h("dt", {}, k), h("dd", {}, v)])),
+      h("p", {}, "Plain L2TP is not encrypted. Do not transmit sensitive data. Home internet must remain on the normal router WAN; verify its public IP and LAN access after connecting."),
+      h("h2", {}, "Service controls"), controls)));
+  every(() => api("GET", "l2tp"), update);
+}
+
 // ---- ad blocking ----
 const popular = ["tiktok", "youtube", "facebook", "instagram", "snapchat", "twitter", "netflix", "discord", "roblox", "twitch", "whatsapp", "telegram"];
 async function pageAdblock(main) {
@@ -598,7 +644,7 @@ function pageServer(main) {
         h("td", { class: "num wide", "data-label": "Memory" }, x.memory ? mem(x.memory) : "-"),
         h("td", { class: "wide" }, h("div", { class: "row end" }, h("button", { onclick: logs(x) }, "Log"),
           running || x.id === "panel" ? h("button", { onclick: doIt(x, "restart", "was restarted") }, "Restart") : h("button", { onclick: doIt(x, "start", "was started") }, "Start"),
-          running && x.id !== "panel" && h("button", { onclick: () => confirmBox("Stop " + x.name + "?", x.id === "vpn" ? "Everyone is disconnected from the VPN. If you opened this panel through the VPN, you lose it too." : x.id === "adguard" ? "Ads are no longer blocked. VPN users keep internet access through a public DNS server." : x.id === "whatsapp" ? "WhatsApp users of this proxy will be disconnected." : "Telegram stops working for everyone who uses the proxy.", "Stop", async () => { await api("POST", `services/${x.id}/stop`); go(); }) }, "Stop"))));
+          running && x.id !== "panel" && h("button", { onclick: () => confirmBox("Stop " + x.name + "?", x.id === "vpn" ? "Everyone is disconnected from the VPN. If you opened this panel through the VPN, you lose it too." : x.id === "adguard" ? "Ads are no longer blocked. VPN users keep internet access through a public DNS server." : x.id === "whatsapp" ? "WhatsApp users of this proxy will be disconnected." : x.id === "l2tp" ? "This disconnects the home router." : "Telegram stops working for everyone who uses the proxy.", "Stop", async () => { await api("POST", `services/${x.id}/stop`); go(); }) }, "Stop"))));
     }));
     facts.replaceChildren(...[["Name", y.hostname], ["System", y.os], ["Kernel", y.kernel], ["Processors", String(y.cpus)], ["Running for", span(y.uptime)], ["Swap", y.swap_total ? mem(y.swap_used) + " of " + mem(y.swap_total) : "none"], ["Panel version", d.version]].flatMap(([k, t]) => [h("dt", {}, k), h("dd", {}, t)]));
     events.replaceChildren(ev.length ? h("ul", { class: "plain" }, ev.slice(0, 50).map((x) => h("li", {}, h("span", { class: "break" }, x.text), h("span", { class: "muted small num" }, (x.ip ? x.ip + ", " : "") + dateTime(x.time))))) : h("div", { class: "empty" }, "Nothing yet."));

@@ -99,6 +99,8 @@ func (a *App) routes() http.Handler {
 	private("GET /api/proxy/qr", a.apiProxyQR)
 	private("POST /api/proxy/secret", a.apiProxySecret)
 	private("GET /api/whatsapp", a.apiWhatsApp)
+	private("GET /api/l2tp", a.apiL2TP)
+	private("GET /api/l2tp/credentials", a.apiL2TPCredentials)
 	private("GET /api/adguard", a.apiAdGuard)
 	private("POST /api/adguard/protection", a.apiAdGuardProtection)
 	private("POST /api/adguard/rule", a.apiAdGuardRule)

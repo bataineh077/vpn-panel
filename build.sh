@@ -34,6 +34,7 @@ make -s -C "$work/amneziawg-tools/src" CC="$cc" LDFLAGS=-static wg
 install -m 755 "$work/amneziawg-tools/src/wg" "$out/awg"
 install -m 755 "$work/amneziawg-tools/src/wg-quick/linux.bash" "$out/awg-quick"
 install -m 644 deploy/*.service "$out/"
+install -m 755 deploy/setup-l2tp.py "$out/"
 cp LICENSE "$out/licenses/vpn-panel.txt"
 cp "$work/amneziawg-go/LICENSE" "$out/licenses/amneziawg-go.txt"
 cp "$work/amneziawg-tools/COPYING" "$out/licenses/amneziawg-tools.txt"

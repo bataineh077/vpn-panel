@@ -275,6 +275,9 @@ func serviceList(c *Config) []Service {
 	if c.WhatsApp.Installed {
 		l = append(l, Service{ID: "whatsapp", Name: "WhatsApp proxy", unit: "vpn-panel-whatsapp.service"})
 	}
+	if _, err := readL2TPProfile(); err == nil {
+		l = append(l, Service{ID: "l2tp", Name: "Home LAN (L2TP)", unit: l2tpUnit})
+	}
 	if c.AdGuard.Installed {
 		l = append(l, Service{ID: "adguard", Name: "AdGuard Home", unit: "vpn-panel-adguard.service"})
 	}

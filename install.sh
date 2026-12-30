@@ -303,6 +303,7 @@ main() {
 		rm -f /etc/systemd/system/vpn-panel-whatsapp.service
 	fi
 	mkdir -p /opt/vpn-panel
+	if [ -f "$src/setup-l2tp.py" ]; then put "$src/setup-l2tp.py" /opt/vpn-panel/setup-l2tp.py 755 || true; fi
 	rm -rf /opt/vpn-panel/licenses
 	cp -r "$src/licenses" /opt/vpn-panel/
 	if [ "$proxy" = yes ]; then

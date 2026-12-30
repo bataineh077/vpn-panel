@@ -8,6 +8,59 @@ One command turns a small Linux server into:
 - **AdGuard Home**: blocks ads and trackers for everyone on the VPN
 - **A web panel** to manage all of it, on a computer or a phone
 
+### Home LAN (L2TP) — optional service integration
+
+The panel includes a Home LAN page for a separately provisioned L2TP server.
+It displays the router connection settings, reveals the passwords on demand,
+shows the PPP link state, and provides start, stop, restart and service logs.
+The optional setup helper provisions the service but leaves it stopped. The current AmneziaWG,
+Telegram, WhatsApp and AdGuard settings are unaffected.
+
+Before provisioning the service, confirm that the provider can forward
+public UDP port 1701 to the VPS, that the home router can retain its normal
+internet route, and that the home LAN does not overlap with existing VPS routes.
+Bare L2TP does not provide confidentiality. Do not use it for sensitive traffic.
+Prefer an encrypted tunnel where the router supports one.
+
+On an updated installation, `/opt/vpn-panel/setup-l2tp.py` is available.
+Install the Debian/Ubuntu packages `xl2tpd`, `ppp`, `nftables`, `iptables`,
+`iproute2` and `python3` first. Verify that UDP 1701 is unused; a newly
+installed stock xl2tpd service may need to be stopped and disabled. Never
+stop another existing VPN service just to free the port. Confirm `/dev/ppp`
+exists. Then, for a restricted test only, replace the placeholders below:
+
+```bash
+sudo python3 /opt/vpn-panel/setup-l2tp.py setup \
+  --lns-host YOUR_VPS_PUBLIC_HOST \
+  --home-public-ip YOUR_HOME_PUBLIC_IPV4 \
+  --home-lan 192.168.8.0/24 --allow-plaintext
+```
+
+The helper generates separate random tunnel and PPP passwords and creates a
+private service configuration. Start it from **Home LAN (L2TP)** in the panel.
+It refuses overlapping routes, an occupied listener, missing dependencies,
+and an existing installation. Do not enable the router until the service runs
+and the provider-side UDP port mapping is confirmed. The helper does not open
+ports at the provider or change router settings.
+
+The service integration expects a root-managed `vpn-panel-l2tp.service`
+systemd unit and `/etc/vpn-panel/l2tp-profile.json` (mode `0600`). Provisioning
+must configure a dedicated PPP interface called `vpnl2tp0`, authenticate the
+router using CHAP and a separate tunnel secret, restrict UDP 1701 to the
+approved home public source IP, and install only the home-LAN destination
+route on the VPS while the link is up. It must block tunnel forwarding in both
+directions and must not masquerade home traffic or modify the default route.
+Do not create the profile until those service and firewall requirements are met.
+The profile fields are `host`, `hostname`, `username`, `tunnel_password`,
+`password`, `local_ip`, `peer_ip`, `home_lan`, and `allowed_source`. The secrets
+must match the provisioned server and are excluded from the ordinary panel
+backup; keep a separate private backup. No actual credentials belong in Git.
+
+After enabling the router VPN, compare the home's public IP before and after
+connection and verify the VPS can reach a known LAN host. If normal internet
+access fails or its public IP changes, disconnect and investigate router routing.
+The PPP link indicator alone is not proof of LAN reachability or split routing.
+
 ## Install
 
 You need a server with Debian 12 or newer, or Ubuntu 22.04 or newer. Run this as root:
@@ -25,7 +78,7 @@ Then open **VPN users**, press **Connect** next to "My phone", and scan the QR c
 ## Update an existing installation (prebuilt panel)
 
 The branch updater uses a tested, prebuilt panel package from the dedicated
-`panel-update-20261228-3` GitHub prerelease. A repository maintainer must push
+`panel-update-home-lan-l2tp-20261231-1` GitHub prerelease. A repository maintainer must push
 that tag and wait for the **Build panel update** workflow to succeed and publish
 its two archives and `SHA256SUMS`. This is an explicitly addressed prerelease,
 not a replacement for the upstream latest release.

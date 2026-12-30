@@ -19,6 +19,8 @@ jobs:
         run: go vet ./...
       - name: Go race tests
         run: go test -race ./...
+      - name: Validate optional L2TP setup
+        run: python3 -m py_compile deploy/setup-l2tp.py
       - name: Compile and package Linux panels
         run: |
           set -euo pipefail
@@ -30,6 +32,7 @@ jobs:
             CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build -trimpath -ldflags "-s -w -X main.version=$GITHUB_REF_NAME" -o "$payload/vpn-panel/vpn-panel" .
             install -m 755 install.sh "$payload/install.sh"
             install -m 644 deploy/*.service "$payload/vpn-panel/"
+            install -m 755 deploy/setup-l2tp.py "$payload/vpn-panel/"
             install -m 644 LICENSE "$payload/vpn-panel/licenses/vpn-panel.txt"
             tar -C "$work" --owner=0 --group=0 -czf "dist/panel-update-linux-$arch.tar.gz" panel-update
             rm -rf -- "$work"
