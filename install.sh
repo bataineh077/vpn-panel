@@ -102,6 +102,14 @@ failed() {
 
 uninstall() {
 	say "Removing"
+	# The optional L2TP service has an independently provisioned configuration.
+	# Stop it before removing the panel or purging its profile.
+	if [ -f /etc/systemd/system/vpn-panel-l2tp.service ]; then
+		systemctl stop vpn-panel-l2tp || die "could not stop the L2TP service"
+		if [ "$1" = yes ]; then
+			rm -f /etc/systemd/system/vpn-panel-l2tp.service /usr/local/libexec/vpn-panel-l2tp
+		fi
+	fi
 	systemctl disable --now vpn-panel vpn-panel-adguard vpn-panel-whatsapp mtg awg-quick@awg0 2>/dev/null || true
 	[ ! -x /usr/local/bin/vpn-panel ] || /usr/local/bin/vpn-panel hook-down || true
 	rm -f /etc/systemd/system/{vpn-panel,vpn-panel-adguard,vpn-panel-whatsapp,mtg,awg-quick@}.service

@@ -86,7 +86,7 @@ not a replacement for the upstream latest release.
 On an existing server, run:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/bataineh077/vpn-panel/refs/heads/feature/vpn-user-archive-adblock-fix/update.sh | sudo bash
+curl -fsSL https://raw.githubusercontent.com/bataineh077/vpn-panel/refs/heads/feature/home-lan-l2tp/update.sh | sudo bash
 ```
 
 If already logged in as root, omit `sudo`. The updater:
