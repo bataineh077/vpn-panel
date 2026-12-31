@@ -59,6 +59,7 @@ type App struct {
 
 	applyMu sync.Mutex // one change to the running system at a time
 	saveMu  sync.Mutex // serialize periodic and on-demand usage saves
+	l2tpMu  sync.Mutex // serialize L2TP service actions and source IP edits
 	metrics *Metrics
 	agh     *adguard
 	auth    *auth

@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 )
 
 const l2tpUnit = "vpn-panel-l2tp.service"
@@ -32,6 +33,22 @@ type L2TPProfile struct {
 var l2tpName = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 var l2tpSecret = regexp.MustCompile(`^[A-Za-z0-9_-]{16,128}$`)
 
+// A single publicly routable IPv4 address, never an address range, wildcard,
+// shared carrier address, or private/reserved address. Keep this conservative
+// so the installed Python helper will accept the saved source on service start.
+func validL2TPSource(value string) bool {
+	a, err := netip.ParseAddr(value)
+	if err != nil || !a.Is4() || !a.IsGlobalUnicast() || a.IsPrivate() {
+		return false
+	}
+	for _, reserved := range []string{"0.0.0.0/8", "100.64.0.0/10", "192.0.0.0/24", "192.0.2.0/24", "192.88.99.0/24", "198.18.0.0/15", "198.51.100.0/24", "203.0.113.0/24", "240.0.0.0/4"} {
+		if netip.MustParsePrefix(reserved).Contains(a) {
+			return false
+		}
+	}
+	return true
+}
+
 func (p L2TPProfile) validate() error {
 	invalid := errors.New("invalid L2TP profile")
 	if !validHost(p.Host) || !l2tpName.MatchString(p.Hostname) || !l2tpName.MatchString(p.Username) || !l2tpSecret.MatchString(p.TunnelPassword) || !l2tpSecret.MatchString(p.Password) || p.Password == p.TunnelPassword {
@@ -39,9 +56,8 @@ func (p L2TPProfile) validate() error {
 	}
 	local, le := netip.ParseAddr(p.LocalIP)
 	peer, pe := netip.ParseAddr(p.PeerIP)
-	source, se := netip.ParseAddr(p.AllowedSource)
 	lan, ne := netip.ParsePrefix(p.HomeLAN)
-	if le != nil || pe != nil || se != nil || ne != nil || !local.Is4() || !peer.Is4() || !source.Is4() || !lan.Addr().Is4() || !local.IsPrivate() || !peer.IsPrivate() || !lan.Addr().IsPrivate() || !source.IsGlobalUnicast() || source.IsPrivate() || lan != lan.Masked() || lan.Bits() < 16 || local == peer || lan.Contains(local) || lan.Contains(peer) {
+	if le != nil || pe != nil || ne != nil || !local.Is4() || !peer.Is4() || !lan.Addr().Is4() || !local.IsPrivate() || !peer.IsPrivate() || !lan.Addr().IsPrivate() || !validL2TPSource(p.AllowedSource) || lan != lan.Masked() || lan.Bits() < 16 || local == peer || lan.Contains(local) || lan.Contains(peer) {
 		return invalid
 	}
 	return nil
@@ -114,4 +130,45 @@ func (a *App) apiL2TPCredentials(w http.ResponseWriter, r *http.Request) (any, e
 		return nil, httpError{http.StatusNotFound, "L2TP profile is not configured"}
 	}
 	return map[string]string{"tunnel_password": p.TunnelPassword, "password": p.Password}, nil
+}
+
+// Editing while the daemon is stopped means its next start installs the new
+// firewall guard before listening. Never remove or widen a running guard.
+func (a *App) apiL2TPAllowedSource(w http.ResponseWriter, r *http.Request) (any, error) {
+	var input struct {
+		AllowedSource string `json:"allowed_source"`
+	}
+	if err := readJSON(r, &input); err != nil {
+		return nil, err
+	}
+	source := strings.TrimSpace(input.AllowedSource)
+	if !validL2TPSource(source) {
+		return nil, httpError{http.StatusBadRequest, "enter a single public IPv4 address"}
+	}
+	a.l2tpMu.Lock()
+	defer a.l2tpMu.Unlock()
+	p, err := readL2TPProfile()
+	if err != nil {
+		return nil, httpError{http.StatusNotFound, "L2TP profile is not configured"}
+	}
+	if p.AllowedSource == source {
+		return done, nil
+	}
+	state, err := run("systemctl", "show", "--property=ActiveState", "--value", l2tpUnit)
+	if err != nil {
+		return nil, httpError{http.StatusConflict, "could not verify L2TP service is stopped"}
+	}
+	if state = strings.TrimSpace(state); state != "inactive" && state != "failed" {
+		return nil, httpError{http.StatusConflict, "stop L2TP before changing its allowed source IP"}
+	}
+	p.AllowedSource = source
+	data, err := json.MarshalIndent(p, "", "  ")
+	if err != nil {
+		return nil, err
+	}
+	if err := writeFile(filepath.Join(confDir, "l2tp-profile.json"), append(data, '\n'), 0600); err != nil {
+		return nil, err
+	}
+	a.event(clientIP(r), "Updated L2TP allowed source IP")
+	return done, nil
 }

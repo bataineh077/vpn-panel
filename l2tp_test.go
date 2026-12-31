@@ -6,7 +6,7 @@ func TestL2TPProfileValidation(t *testing.T) {
 	p := L2TPProfile{
 		Host: "vpn.example.org", Hostname: "home-router", Username: "home-router",
 		TunnelPassword: "test-tunnel-secret-123", Password: "test-ppp-secret-456",
-		LocalIP: "10.254.73.1", PeerIP: "10.254.73.2", HomeLAN: "192.168.8.0/24", AllowedSource: "203.0.113.8",
+		LocalIP: "10.254.73.1", PeerIP: "10.254.73.2", HomeLAN: "192.168.8.0/24", AllowedSource: "8.8.8.8",
 	}
 	if err := p.validate(); err != nil {
 		t.Fatal(err)
@@ -24,6 +24,19 @@ func TestL2TPProfileValidation(t *testing.T) {
 		change(&bad)
 		if bad.validate() == nil {
 			t.Fatal("accepted an invalid L2TP profile")
+		}
+	}
+}
+
+func TestL2TPAllowedSource(t *testing.T) {
+	for _, s := range []string{"8.8.8.8", "1.1.1.1"} {
+		if !validL2TPSource(s) {
+			t.Errorf("rejected public IPv4 %q", s)
+		}
+	}
+	for _, s := range []string{"", "*", "0.0.0.0", "0.0.0.0/0", "8.8.8.8/24", "192.168.8.1", "100.64.0.1", "127.0.0.1", "169.254.5.1", "203.0.113.12", "224.0.0.1", "255.255.255.255", "::1", "::ffff:8.8.8.8", "1.1.1.1\n*"} {
+		if validL2TPSource(s) {
+			t.Errorf("accepted invalid source %q", s)
 		}
 	}
 }

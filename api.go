@@ -101,6 +101,7 @@ func (a *App) routes() http.Handler {
 	private("GET /api/whatsapp", a.apiWhatsApp)
 	private("GET /api/l2tp", a.apiL2TP)
 	private("GET /api/l2tp/credentials", a.apiL2TPCredentials)
+	private("PUT /api/l2tp/allowed-source", a.apiL2TPAllowedSource)
 	private("GET /api/adguard", a.apiAdGuard)
 	private("POST /api/adguard/protection", a.apiAdGuardProtection)
 	private("POST /api/adguard/rule", a.apiAdGuardRule)
@@ -777,6 +778,10 @@ func (a *App) service(id string) (Service, error) {
 }
 
 func (a *App) apiServiceAction(w http.ResponseWriter, r *http.Request) (any, error) {
+	if r.PathValue("id") == "l2tp" {
+		a.l2tpMu.Lock()
+		defer a.l2tpMu.Unlock()
+	}
 	s, err := a.service(r.PathValue("id"))
 	if err != nil {
 		return nil, err

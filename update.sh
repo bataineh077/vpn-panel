@@ -6,7 +6,7 @@ WORK=
 BACKUP=
 
 main() {
-	local repo=bataineh077/vpn-panel release=panel-update-home-lan-l2tp-20261231-1
+	local repo=bataineh077/vpn-panel release=panel-update-home-lan-l2tp-20261231-2
 	local arch tool
 	[ "$(id -u)" = 0 ] || { echo 'Run this updater as root (sudo bash).' >&2; exit 1; }
 	if [ ! -f /etc/vpn-panel/config.json ] || [ ! -x /usr/local/bin/vpn-panel ]; then

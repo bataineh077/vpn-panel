@@ -38,6 +38,11 @@ sudo python3 /opt/vpn-panel/setup-l2tp.py setup \
 
 The helper generates separate random tunnel and PPP passwords and creates a
 private service configuration. Start it from **Home LAN (L2TP)** in the panel.
+If the home internet connection receives a new public IPv4 address, stop L2TP
+from the panel, edit **Change allowed source IP**, save, then start L2TP again.
+The new firewall guard is installed before the service listens. The tunnel
+credentials, LAN subnet and other VPN services are unchanged. Only a single
+public IPv4 address is permitted; unrestricted access is not offered.
 It refuses overlapping routes, an occupied listener, missing dependencies,
 and an existing installation. Do not enable the router until the service runs
 and the provider-side UDP port mapping is confirmed. The helper does not open
@@ -78,7 +83,7 @@ Then open **VPN users**, press **Connect** next to "My phone", and scan the QR c
 ## Update an existing installation (prebuilt panel)
 
 The branch updater uses a tested, prebuilt panel package from the dedicated
-`panel-update-home-lan-l2tp-20261231-1` GitHub prerelease. A repository maintainer must push
+`panel-update-home-lan-l2tp-20261231-2` GitHub prerelease. A repository maintainer must push
 that tag and wait for the **Build panel update** workflow to succeed and publish
 its two archives and `SHA256SUMS`. This is an explicitly addressed prerelease,
 not a replacement for the upstream latest release.
