@@ -38,11 +38,13 @@ sudo python3 /opt/vpn-panel/setup-l2tp.py setup \
 
 The helper generates separate random tunnel and PPP passwords and creates a
 private service configuration. Start it from **Home LAN (L2TP)** in the panel.
-If the home internet connection receives a new public IPv4 address, stop L2TP
-from the panel, edit **Change allowed source IP**, save, then start L2TP again.
-The new firewall guard is installed before the service listens. The tunnel
-credentials, LAN subnet and other VPN services are unchanged. Only a single
-public IPv4 address is permitted; unrestricted access is not offered.
+If your home public IP changes, stop L2TP in the panel, choose **Allow any IP**,
+confirm, then start L2TP again. For new setups, `--home-public-ip any` selects
+this mode explicitly. Restore a fixed source IP later using **Save IP**.
+The firewall guard is installed before the service listens. Tunnel and PPP
+credentials, LAN subnet and other VPN services remain unchanged. Allowing any IP
+exposes UDP 1701 to connection attempts from all IPv4 addresses; it does not
+provide encryption. Prefer a fixed source restriction or encrypted tunnel when possible.
 It refuses overlapping routes, an occupied listener, missing dependencies,
 and an existing installation. Do not enable the router until the service runs
 and the provider-side UDP port mapping is confirmed. The helper does not open
@@ -51,8 +53,8 @@ ports at the provider or change router settings.
 The service integration expects a root-managed `vpn-panel-l2tp.service`
 systemd unit and `/etc/vpn-panel/l2tp-profile.json` (mode `0600`). Provisioning
 must configure a dedicated PPP interface called `vpnl2tp0`, authenticate the
-router using CHAP and a separate tunnel secret, restrict UDP 1701 to the
-approved home public source IP, and install only the home-LAN destination
+router using CHAP and a separate tunnel secret, enforce the chosen UDP 1701 source
+policy (single IPv4 or explicit `any`), and install only the home-LAN destination
 route on the VPS while the link is up. It must block tunnel forwarding in both
 directions and must not masquerade home traffic or modify the default route.
 Do not create the profile until those service and firewall requirements are met.
@@ -83,7 +85,7 @@ Then open **VPN users**, press **Connect** next to "My phone", and scan the QR c
 ## Update an existing installation (prebuilt panel)
 
 The branch updater uses a tested, prebuilt panel package from the dedicated
-`panel-update-home-lan-l2tp-20261231-2` GitHub prerelease. A repository maintainer must push
+`panel-update-home-lan-l2tp-20261231-3` GitHub prerelease. A repository maintainer must push
 that tag and wait for the **Build panel update** workflow to succeed and publish
 its two archives and `SHA256SUMS`. This is an explicitly addressed prerelease,
 not a replacement for the upstream latest release.

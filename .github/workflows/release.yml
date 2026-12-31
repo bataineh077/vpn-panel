@@ -21,6 +21,7 @@ jobs:
         with: { go-version-file: go.mod }
       - run: shellcheck install.sh build.sh
       - run: python3 -m py_compile deploy/setup-l2tp.py
+      - run: python3 -m unittest discover -s deploy -p 'test_setup_l2tp.py'
       - name: Check Go formatting
         run: |
           gofmt -d .

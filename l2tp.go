@@ -33,10 +33,12 @@ type L2TPProfile struct {
 var l2tpName = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 var l2tpSecret = regexp.MustCompile(`^[A-Za-z0-9_-]{16,128}$`)
 
-// A single publicly routable IPv4 address, never an address range, wildcard,
-// shared carrier address, or private/reserved address. Keep this conservative
-// so the installed Python helper will accept the saved source on service start.
+// A single publicly routable IPv4 address or the explicit dynamic-source mode.
+// Empty, arbitrary address ranges and private/reserved addresses are rejected.
 func validL2TPSource(value string) bool {
+	if value == "any" {
+		return true
+	}
 	a, err := netip.ParseAddr(value)
 	if err != nil || !a.Is4() || !a.IsGlobalUnicast() || a.IsPrivate() {
 		return false
@@ -143,7 +145,7 @@ func (a *App) apiL2TPAllowedSource(w http.ResponseWriter, r *http.Request) (any,
 	}
 	source := strings.TrimSpace(input.AllowedSource)
 	if !validL2TPSource(source) {
-		return nil, httpError{http.StatusBadRequest, "enter a single public IPv4 address"}
+		return nil, httpError{http.StatusBadRequest, "enter a single public IPv4 address or select any IPv4 source"}
 	}
 	a.l2tpMu.Lock()
 	defer a.l2tpMu.Unlock()

@@ -11,7 +11,13 @@ func TestL2TPProfileValidation(t *testing.T) {
 	if err := p.validate(); err != nil {
 		t.Fatal(err)
 	}
+	dynamic := p
+	dynamic.AllowedSource = "any"
+	if err := dynamic.validate(); err != nil {
+		t.Fatal(err)
+	}
 	for _, change := range []func(*L2TPProfile){
+		func(p *L2TPProfile) { p.AllowedSource = "" },
 		func(p *L2TPProfile) { p.AllowedSource = "0.0.0.0" },
 		func(p *L2TPProfile) { p.AllowedSource = "192.168.8.1" },
 		func(p *L2TPProfile) { p.HomeLAN = "0.0.0.0/0" },
@@ -29,7 +35,7 @@ func TestL2TPProfileValidation(t *testing.T) {
 }
 
 func TestL2TPAllowedSource(t *testing.T) {
-	for _, s := range []string{"8.8.8.8", "1.1.1.1"} {
+	for _, s := range []string{"8.8.8.8", "1.1.1.1", "any"} {
 		if !validL2TPSource(s) {
 			t.Errorf("rejected public IPv4 %q", s)
 		}

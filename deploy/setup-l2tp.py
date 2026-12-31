@@ -51,6 +51,11 @@ def public_source(value):
     return str(addr)
 
 
+def allowed_source(value):
+    # Explicit opt-in: invalid or missing sources must never open the listener.
+    return 'any' if value == 'any' else public_source(value)
+
+
 def host_name(value):
     try:
         return str(ipaddress.IPv4Address(value))
@@ -76,7 +81,7 @@ def write(path, data, mode=0o600):
 
 def profile():
     p = json.loads(PROFILE.read_text(encoding='utf-8'))
-    public_source(p['allowed_source'])
+    allowed_source(p['allowed_source'])
     lan = private_network(p['home_lan'])
     tunnel = ipaddress.IPv4Network(p['local_ip'] + '/30', strict=False)
     private_network(str(tunnel))
@@ -85,7 +90,9 @@ def profile():
 
 
 def rule(source):
-    return ['-p', 'udp', '--dport', '1701', '-s', source, '-m', 'comment', '--comment', 'vpn-panel-l2tp', '-j', 'ACCEPT']
+    source = allowed_source(source)
+    match = [] if source == 'any' else ['-s', source]
+    return ['-p', 'udp', '--dport', '1701', *match, '-m', 'comment', '--comment', 'vpn-panel-l2tp', '-j', 'ACCEPT']
 
 
 def guard_up():
@@ -94,12 +101,12 @@ def guard_up():
     require(not output('ss', '-H', '-lun', 'sport = :1701').strip(), 'UDP 1701 is already in use')
     require(not exists('ip', 'link', 'show', IFACE), 'Dedicated PPP interface is already in use')
     require(not exists('nft', 'list', 'table', 'inet', TABLE), 'Existing L2TP firewall table; inspect before retrying')
-    source = public_source(p['allowed_source'])
+    source = allowed_source(p['allowed_source'])
+    source_guard = '' if source == 'any' else f'  udp dport 1701 ip saddr != {source} drop\n'
     rules = f'''table inet {TABLE} {{
  chain input {{ type filter hook input priority -150; policy accept;
   udp dport 1701 meta nfproto ipv6 drop
-  udp dport 1701 ip saddr != {source} drop
-  iifname "{IFACE}" ip saddr {{ {lan}, {p['peer_ip']} }} ct state established,related accept
+{source_guard}  iifname "{IFACE}" ip saddr {{ {lan}, {p['peer_ip']} }} ct state established,related accept
   iifname "{IFACE}" drop
  }}
  chain forward {{ type filter hook forward priority -150; policy accept;
@@ -124,7 +131,7 @@ def guard_down():
     marker = RUNTIME / 'guard-owned'
     if not marker.is_file():
         return
-    source = public_source(marker.read_text())
+    source = allowed_source(marker.read_text())
     for args in (rule(source), ['-i', IFACE, '-m', 'conntrack', '--ctstate', 'RELATED,ESTABLISHED', '-m', 'comment', '--comment', 'vpn-panel-l2tp', '-j', 'ACCEPT']):
         if exists('iptables', '-w', '10', '-C', 'INPUT', *args):
             run('iptables', '-w', '10', '-D', 'INPUT', *args)
@@ -145,7 +152,7 @@ def setup(args):
     require(args.allow_plaintext, 'Plain L2TP does not encrypt traffic. Explicit --allow-plaintext is required for a restricted test.')
     require(CONF.is_dir() and (CONF / 'config.json').is_file(), 'Install VPN panel first')
     require(not any(x.exists() for x in (DIR, PROFILE, HELPER, UNIT)), 'An L2TP installation already exists; no files were overwritten')
-    source = public_source(args.home_public_ip)
+    source = allowed_source(args.home_public_ip)
     host = host_name(args.lns_host)
     lan = private_network(args.home_lan)
     tunnel = private_network(args.tunnel_network)
@@ -224,7 +231,7 @@ def main():
     actions = parser.add_subparsers(dest='action', required=True)
     install = actions.add_parser('setup')
     install.add_argument('--lns-host', required=True)
-    install.add_argument('--home-public-ip', required=True)
+    install.add_argument('--home-public-ip', required=True, help='Single public IPv4, or any to allow dynamic IPv4 sources')
     install.add_argument('--home-lan', default='192.168.8.0/24')
     install.add_argument('--tunnel-network', default='10.254.73.0/30')
     install.add_argument('--allow-plaintext', action='store_true')

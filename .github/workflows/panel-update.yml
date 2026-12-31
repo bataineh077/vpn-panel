@@ -20,7 +20,9 @@ jobs:
       - name: Go race tests
         run: go test -race ./...
       - name: Validate optional L2TP setup
-        run: python3 -m py_compile deploy/setup-l2tp.py
+        run: |
+          python3 -m py_compile deploy/setup-l2tp.py
+          python3 -m unittest discover -s deploy -p 'test_setup_l2tp.py'
       - name: Compile and package Linux panels
         run: |
           set -euo pipefail

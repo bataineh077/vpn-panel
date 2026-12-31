@@ -330,7 +330,15 @@ main() {
 		rm -f /etc/systemd/system/vpn-panel-whatsapp.service
 	fi
 	mkdir -p /opt/vpn-panel
-	if [ -f "$src/setup-l2tp.py" ]; then put "$src/setup-l2tp.py" /opt/vpn-panel/setup-l2tp.py 755 || true; fi
+	if [ -f "$src/setup-l2tp.py" ]; then
+		put "$src/setup-l2tp.py" /opt/vpn-panel/setup-l2tp.py 755 || true
+		# Upgrade provisioned helpers without changing profiles or restarting L2TP.
+		# The new guard-down also understands old source markers.
+		if [ -f /etc/systemd/system/vpn-panel-l2tp.service ] && [ -f /usr/local/libexec/vpn-panel-l2tp ]; then
+			put "$src/setup-l2tp.py" /usr/local/libexec/vpn-panel-l2tp 700 || true
+			cmp -s "$src/setup-l2tp.py" /usr/local/libexec/vpn-panel-l2tp || die "could not update L2TP helper"
+		fi
+	fi
 	rm -rf /opt/vpn-panel/licenses
 	cp -r "$src/licenses" /opt/vpn-panel/
 	if [ "$proxy" = yes ]; then

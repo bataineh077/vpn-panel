@@ -556,13 +556,15 @@ async function pageL2TP(main) {
   }
   const status = h("div", { class: "tiles" }), controls = h("div", { class: "row" });
   const details = [["Connection type", "L2TP VPN client"], ["LNS address", p.host], ["Hostname", p.hostname], ["Handshake interval (s)", "60"], ["PPP user name", p.username], ["Authentication", "CHAP"]];
-  const sourceInput = h("input", { value: p.allowed_source, type: "text", inputmode: "decimal", spellcheck: "false", maxlength: 15 });
+  const sourceInput = h("input", { value: p.allowed_source === "any" ? "" : p.allowed_source, type: "text", inputmode: "decimal", spellcheck: "false", maxlength: 15 });
   const currentSource = h("dd", {}, p.allowed_source);
-  const saveSource = h("button", { onclick: act(async () => {
-    await api("PUT", "l2tp/allowed-source", { allowed_source: sourceInput.value.trim() });
-    toast("Allowed source saved. Start L2TP to apply it.");
+  const save = async (source) => {
+    await api("PUT", "l2tp/allowed-source", { allowed_source: source });
+    toast("Source setting saved. Start L2TP to apply it.");
     if (mine === turn) route();
-  }) }, "Save IP");
+  };
+  const saveSource = h("button", { onclick: act(() => save(sourceInput.value.trim())) }, "Save IP");
+  const allowAny = h("button", { onclick: () => confirmBox("Allow dynamic public IPs?", "Any IPv4 source can attempt to reach UDP 1701. Tunnel and PPP authentication and LAN-only traffic restrictions remain enabled. Plain L2TP is not encrypted.", "Allow any IP", () => save("any")) }, "Allow any IP");
   const row = ([label, value]) => h("div", { class: "proxy-field" },
     field(label, h("input", { value, readonly: true, spellcheck: "false" })),
     h("button", { onclick: act(() => copy(value)), "aria-label": "Copy " + label }, "Copy"));
@@ -575,8 +577,9 @@ async function pageL2TP(main) {
   reveal();
   const update = (x) => {
     status.replaceChildren(tile("Service", x.state || "Unknown"), tile("Router tunnel", x.connected ? "Connected" : "Not connected", "PPP link status; LAN reachability not verified"));
-    currentSource.textContent = x.allowed_source || "Unavailable";
+    currentSource.textContent = x.allowed_source === "any" ? "Any IPv4 (dynamic IP)" : x.allowed_source || "Unavailable";
     saveSource.disabled = !["inactive", "failed"].includes(x.state);
+    allowAny.disabled = saveSource.disabled || x.allowed_source === "any";
     const running = x.state === "active" || x.state === "activating";
     const action = (name) => () => confirmBox(name[0].toUpperCase() + name.slice(1) + " L2TP?", name === "stop" ? "This disconnects the home router." : "Use only with a restricted test profile. The router may change its default route; verify home internet before leaving it connected.", name, async () => {
       await api("POST", "services/l2tp/" + name);
@@ -590,7 +593,7 @@ async function pageL2TP(main) {
     h("section", { class: "card stack" }, h("h2", {}, "Router settings"), details.map(row), secrets),
     h("section", { class: "card stack" }, h("h2", {}, "Network"),
       h("dl", { class: "facts" }, [["Home LAN", p.home_lan], ["VPS tunnel IP", p.local_ip], ["Router tunnel IP", p.peer_ip]].flatMap(([k, v]) => [h("dt", {}, k), h("dd", {}, v)]), h("dt", {}, "Allowed public source"), currentSource),
-      h("div", { class: "stack" }, field("Change allowed source IP", sourceInput, "Stop L2TP before saving your new home public IPv4 address. Start L2TP again to apply it."), h("div", { class: "row" }, saveSource)),
+      h("div", { class: "stack" }, field("Allowed source IP (optional)", sourceInput, "Stop L2TP before changing this setting. Allow any IP for a changing home address, or enter a fixed public IPv4 to restrict access."), h("div", { class: "row" }, saveSource, allowAny)),
       h("p", {}, "Plain L2TP is not encrypted. Do not transmit sensitive data. Home internet must remain on the normal router WAN; verify its public IP and LAN access after connecting."),
       h("h2", {}, "Service controls"), controls)));
   every(() => api("GET", "l2tp"), update);
