@@ -1,10 +1,12 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"log"
 	"net/netip"
 	"strings"
+	"time"
 )
 
 // All rules live in chains of our own, so removing them never touches rules
@@ -112,13 +114,73 @@ func firewallUp(c *Config, dnsOK bool) error {
 	return firstErr
 }
 
-func firewallDown() {
+// Inspect the table after cleanup instead of assuming that an unsuccessful
+// delete means the rule was already absent. Other applications (e.g. Docker)
+// can also be modifying iptables. Never flush a built-in or unrelated chain.
+func firewallDown() error {
+	var errs []error
 	for _, j := range jumps {
-		for ipt("-t", j.table, "-D", j.from, "-j", j.chain) == nil {
+		if err := removeFirewallJump(j, func(args ...string) (string, error) {
+			return run("iptables", append([]string{"-w", "10", "-t", j.table}, args...)...)
+		}); err != nil {
+			errs = append(errs, err)
 		}
-		ipt("-t", j.table, "-F", j.chain)
-		ipt("-t", j.table, "-X", j.chain)
 	}
+	return errors.Join(errs...)
+}
+
+func removeFirewallJump(j jump, command func(...string) (string, error)) error {
+	ownedJump := "-A " + j.from + " -j " + j.chain
+	ownedChain := "-N " + j.chain
+	var lastErr error
+	for attempt := 0; attempt < 5; attempt++ {
+		rules, err := command("-S")
+		if err != nil {
+			lastErr = err
+		} else {
+			count := 0
+			chain := false
+			for _, line := range strings.Split(rules, "\n") {
+				switch strings.TrimSpace(line) {
+				case ownedJump:
+					count++
+				case ownedChain:
+					chain = true
+				}
+			}
+			if count == 0 && !chain {
+				return nil
+			}
+			for i := 0; i < count; i++ {
+				if _, err := command("-D", j.from, "-j", j.chain); err != nil {
+					lastErr = err
+					break
+				}
+			}
+			if chain {
+				if _, err := command("-F", j.chain); err != nil {
+					lastErr = err
+				}
+				if _, err := command("-X", j.chain); err != nil {
+					lastErr = err
+				}
+			}
+		}
+		// Re-read the table on the next iteration, including after a transient
+		// failure. No numeric rule positions are used (other rules may shift).
+		time.Sleep(100 * time.Millisecond)
+	}
+	// Verify even the final attempt; never report success with stale rules.
+	rules, err := command("-S")
+	if err == nil {
+		for _, line := range strings.Split(rules, "\n") {
+			if line = strings.TrimSpace(line); line == ownedJump || line == ownedChain {
+				return fmt.Errorf("firewall cleanup: %s/%s remains (last error: %v)", j.table, j.chain, lastErr)
+			}
+		}
+		return nil
+	}
+	return fmt.Errorf("firewall cleanup: could not verify %s/%s: %w", j.table, j.chain, err)
 }
 
 // ---- speed limits ----

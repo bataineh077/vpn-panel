@@ -102,6 +102,13 @@ failed() {
 
 uninstall() {
 	say "Removing"
+	# Stop the panel first, while its unit and binaries are still present. Its
+	# periodic firewall reconciliation must not race with hook-down. Do not
+	# batch optional/missing units into a single disable --now operation.
+	if [ -f /etc/systemd/system/vpn-panel.service ]; then
+		systemctl stop vpn-panel.service || die "could not stop the panel"
+		systemctl disable -q vpn-panel.service || die "could not disable the panel"
+	fi
 	# The optional L2TP service has an independently provisioned configuration.
 	# Stop it before removing the panel or purging its profile.
 	if [ -f /etc/systemd/system/vpn-panel-l2tp.service ]; then
@@ -110,8 +117,20 @@ uninstall() {
 			rm -f /etc/systemd/system/vpn-panel-l2tp.service /usr/local/libexec/vpn-panel-l2tp
 		fi
 	fi
-	systemctl disable --now vpn-panel vpn-panel-adguard vpn-panel-whatsapp mtg awg-quick@awg0 2>/dev/null || true
-	[ ! -x /usr/local/bin/vpn-panel ] || /usr/local/bin/vpn-panel hook-down || true
+	local unit
+	for unit in vpn-panel-adguard vpn-panel-whatsapp mtg; do
+		if [ -f "/etc/systemd/system/$unit.service" ]; then
+			systemctl stop "$unit.service" || die "could not stop $unit"
+			systemctl disable -q "$unit.service" || die "could not disable $unit"
+		fi
+	done
+	if [ -f /etc/systemd/system/awg-quick@.service ]; then
+		systemctl stop awg-quick@awg0.service || die "could not stop AmneziaWG"
+		systemctl disable -q awg-quick@awg0.service || die "could not disable AmneziaWG"
+	fi
+	if [ -x /usr/local/bin/vpn-panel ]; then
+		/usr/local/bin/vpn-panel hook-down || die "could not remove panel firewall rules; configuration retained for retry"
+	fi
 	rm -f /etc/systemd/system/{vpn-panel,vpn-panel-adguard,vpn-panel-whatsapp,mtg,awg-quick@}.service
 	rm -f /usr/local/bin/{vpn-panel,mtg,awg,awg-quick,amneziawg-go} /etc/sysctl.d/99-vpn-panel.conf
 	rm -rf /opt/vpn-panel

@@ -46,7 +46,7 @@ func main() {
 	case "hook-up":
 		err = hookUp()
 	case "hook-down":
-		firewallDown()
+		err = firewallDown()
 	case "info":
 		err = info()
 	case "reset-password":
